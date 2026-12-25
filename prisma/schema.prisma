@@ -1,0 +1,109 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  // Neon env pull đặt direct connection ở DATABASE_URL_UNPOOLED.
+  // Prisma migration phải dùng direct URL, không dùng pooled URL.
+  directUrl = env("DATABASE_URL_UNPOOLED")
+}
+
+enum DocumentStatus {
+  queued
+  processing
+  needs_review
+  approved
+  rejected
+  failed
+}
+
+model User {
+  id         String       @id @default(cuid())
+  email      String       @unique
+  name       String?
+  workspaces WorkspaceMember[]
+  auditLogs  AuditLog[]
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+}
+
+model Workspace {
+  id        String            @id @default(cuid())
+  name      String
+  members   WorkspaceMember[]
+  documents Document[]
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+}
+
+model WorkspaceMember {
+  workspaceId String
+  userId      String
+  role        String    @default("member")
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([workspaceId, userId])
+}
+
+model Document {
+  id          String         @id @default(cuid())
+  workspaceId String
+  fileName    String
+  mimeType    String
+  fileHash    String
+  storageKey  String
+  status      DocumentStatus @default(queued)
+  workspace   Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  extractions Extraction[]
+  invoice     Invoice?
+  auditLogs   AuditLog[]
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@unique([workspaceId, fileHash])
+  @@index([workspaceId, status])
+}
+
+model Extraction {
+  id             String   @id @default(cuid())
+  documentId     String
+  rawJson        Json
+  normalizedJson Json?
+  confidence     Decimal? @db.Decimal(5, 4)
+  attempt        Int      @default(1)
+  errorMessage   String?
+  document       Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  createdAt      DateTime @default(now())
+
+  @@index([documentId, createdAt])
+}
+
+model Invoice {
+  id                String   @id @default(cuid())
+  documentId        String   @unique
+  vendorName        String?
+  invoiceNumber     String?
+  issuedDate        DateTime?
+  currency          String   @default("VND")
+  totalCents        BigInt
+  normalizedJson    Json
+  document          Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  documentId String
+  userId     String?
+  action     String
+  diffJson   Json?
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  createdAt  DateTime @default(now())
+
+  @@index([documentId, createdAt])
+}

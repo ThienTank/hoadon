@@ -1,0 +1,72 @@
+# Invoice HITL
+
+Ứng dụng web xử lý hóa đơn có **Human-in-the-loop**: AI trích xuất dữ liệu, code kiểm tra các quy tắc, sau đó người dùng xem lại và phê duyệt trước khi dữ liệu được chốt.
+
+## Mục tiêu MVP
+
+- Upload PDF/JPG/PNG hóa đơn.
+- Chống upload trùng bằng SHA-256.
+- Lưu trạng thái và dữ liệu vào Neon PostgreSQL.
+- Trích xuất dữ liệu có schema rõ ràng bằng Zod.
+- Đưa hóa đơn lỗi hoặc độ tin cậy thấp vào hàng chờ review.
+- Lưu phiên bản đã duyệt và audit log.
+
+## Công nghệ
+
+- Next.js App Router + React + TypeScript
+- Prisma ORM
+- Neon PostgreSQL
+- Zod
+- Tailwind CSS
+- Neon Object Storage (đã khai báo bucket `uploads`, chưa dùng trong API hiện tại)
+
+## Chạy local
+
+```bash
+npm install
+npm run dev
+```
+
+Mở `http://localhost:3000`.
+
+## Các lệnh quan trọng
+
+```bash
+npm run lint          # Kiểm tra lint
+npm run build         # Kiểm tra production build
+npm run db:generate   # Generate Prisma Client
+npm run db:migrate    # Tạo và chạy migration
+npm run db:seed       # Tạo dữ liệu seed tối thiểu
+```
+
+## Neon
+
+Project hiện được liên kết trong `.neon` với branch `production`. Secret nằm trong `.env`/`.env.local`; không commit các file này.
+
+- `DATABASE_URL`: pooled connection cho ứng dụng.
+- `DATABASE_URL_UNPOOLED`: direct connection cho Prisma migration.
+- `neon.ts`: cấu hình các dịch vụ Neon, hiện có bucket `uploads` private.
+
+## Quy trình làm việc
+
+1. Đọc `PROJECT_STATUS.md` trước khi bắt đầu.
+2. Chọn đúng một mục trong phần **Bước tiếp theo**.
+3. Code và kiểm tra bằng `npm run lint` hoặc `npm run build`.
+4. Cập nhật `PROJECT_STATUS.md` và `CHANGELOG.md`.
+5. Nếu có quyết định kiến trúc mới, ghi vào `DECISIONS.md`.
+
+## Quy tắc an toàn
+
+- Không commit `.env`, `.env.local`, API key hoặc database URL.
+- Không tự ý thay Neon bằng Docker.
+- Không gọi AI trực tiếp từ browser bằng secret key.
+- Dữ liệu AI phải đi qua Zod và rule engine trước khi được chốt.
+- Migration phải được kiểm tra trước khi áp dụng vào branch production.
+
+## Tài liệu dự án
+
+- [PROJECT_STATUS.md](./PROJECT_STATUS.md): trạng thái hiện tại và bước tiếp theo.
+- [ARCHITECTURE.md](./ARCHITECTURE.md): cấu trúc và luồng dữ liệu.
+- [DECISIONS.md](./DECISIONS.md): các quyết định kỹ thuật.
+- [CHANGELOG.md](./CHANGELOG.md): lịch sử thay đổi theo từng mốc.
+- [plan.md](./plan.md): kế hoạch sản phẩm ban đầu.

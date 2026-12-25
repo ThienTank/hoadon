@@ -1,0 +1,50 @@
+# Architecture Decisions
+
+File này ghi lại các quyết định để sau này không phải đoán lại lý do.
+
+## ADR-001 — Dùng một Next.js full-stack repository
+
+- **Trạng thái:** Accepted
+- **Quyết định:** Dùng Next.js App Router cho cả UI và backend Route Handlers.
+- **Lý do:** MVP nhỏ, dùng chung TypeScript, giảm chi phí quản lý hai project và vẫn có ranh giới server/client rõ ràng.
+- **Khi xem xét lại:** Khi có mobile client, worker độc lập, hoặc nhiều nhóm phát triển.
+
+## ADR-002 — Dùng Neon thay PostgreSQL Docker cho môi trường chính
+
+- **Trạng thái:** Accepted
+- **Quyết định:** Dùng Neon PostgreSQL làm database của dự án.
+- **Lý do:** Có connection string, branch cho môi trường test, scale-to-zero và không cần vận hành container database.
+- **Không có nghĩa là:** Neon thay được mọi vai trò của Docker. Worker Python hoặc service đặc biệt vẫn có thể cần runtime riêng.
+
+## ADR-003 — Giữ Prisma theo kế hoạch ban đầu
+
+- **Trạng thái:** Accepted
+- **Quyết định:** Dùng Prisma schema/migrations cho database.
+- **Lý do:** Kế hoạch đã xác định Prisma và schema cần quan hệ/transaction rõ ràng.
+- **Lưu ý:** Migration dùng `DATABASE_URL_UNPOOLED`, app dùng pooled `DATABASE_URL`.
+
+## ADR-004 — Không để AI tự quyết định dữ liệu hợp lệ
+
+- **Trạng thái:** Accepted
+- **Quyết định:** AI chỉ trích xuất JSON; Zod và rule engine kiểm tra; người dùng phê duyệt dữ liệu cuối.
+- **Lý do:** Hóa đơn cần tính đúng tiền và có audit trail.
+
+## ADR-005 — Local upload ở MVP, Object Storage ở bước production
+
+- **Trạng thái:** Accepted
+- **Quyết định:** Tạm lưu bytes trong `uploads/` để hoàn thiện flow nhanh; sau đó chuyển sang Neon Object Storage.
+- **Lý do:** Tách bài toán business flow khỏi bài toán storage deployment.
+
+## ADR-006 — Extraction thành công luôn vào `needs_review`, flags lưu trong `normalizedJson`
+
+- **Trạng thái:** Accepted
+- **Quyết định:** Sau khi Zod parse và chạy `evaluateExtraction()`, mọi document trích xuất thành công đều chuyển `needs_review` (kể cả khi `flags` rỗng); `flags` lưu trong `Extraction.normalizedJson` dạng `{ ...extraction, flags }`. Extractor lỗi kỹ thuật → `failed` và có thể chạy lại. Document đã `approved` / `rejected` không cho trích xuất lại (409).
+- **Lý do:** HITL yêu cầu con người duyệt trước khi chốt, kể cả khi không có cảnh báo; lưu `flags` trong JSON tránh phải thêm migration cột mới ở MVP.
+- **Khi xem xét lại:** Khi cần filter/lọc theo từng cờ ở tầng SQL hoặc có thêm nhiều loại cảnh báo phức tạp → tách `flags` thành cột riêng.
+
+## ADR-007 — Xem trước file bằng presigned URL `inline`; form review giữ state ở client
+
+- **Trạng thái:** Accepted
+- **Quyết định:** `GET /api/documents/[id]/download` nhận `?disposition=inline` để trả URL xem trước (`inline`), mặc định vẫn là `attachment`. Form review ở `/documents/[id]` giữ chỉnh sửa trong state React, chưa ghi DB; nút Duyệt/Từ chối sẽ gửi dữ liệu trong transaction ở bước sau.
+- **Lý do:** Bucket private và không muốn stream bytes qua server Next.js; tách phạm vi màn hình review khỏi transaction approve/reject để làm từng bước nhỏ, dễ kiểm tra.
+- **Khi xem xét lại:** Khi cần lưu nháp (draft) nhiều người cùng sửa hoặc cần giữ chỉnh sửa khi reload trang.
