@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DocumentStatus } from "@prisma/client";
 import { db } from "@/lib/db";
+import { isMockAiEnabled } from "@/lib/extractor";
 import { evaluateExtraction, invoiceExtractionSchema } from "@/lib/invoice-schema";
 import { DocumentPreview } from "@/components/document-preview";
 import { ExtractButton } from "@/components/extract-button";
@@ -64,6 +65,7 @@ export default async function DocumentReviewPage({
   const isFinal =
     document.status === DocumentStatus.approved ||
     document.status === DocumentStatus.rejected;
+  const mockAi = isMockAiEnabled();
 
   return (
     <main className="mx-auto min-h-screen max-w-7xl space-y-6 px-6 py-10">
@@ -81,6 +83,14 @@ export default async function DocumentReviewPage({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {mockAi && (
+              <span
+                className="rounded-full bg-purple-100 px-3 py-1 text-xs font-medium text-purple-800"
+                title="MOCK_AI=true: dữ liệu trích xuất là mẫu giả, không đọc từ file"
+              >
+                Mock AI — không đọc từ file
+              </span>
+            )}
             <span
               className={`rounded-full px-3 py-1 text-sm font-medium ${statusClasses[document.status]}`}
             >
@@ -107,6 +117,8 @@ export default async function DocumentReviewPage({
         {extraction && latestExtraction ? (
           <ReviewForm
             attempt={latestExtraction.attempt}
+            documentId={document.id}
+            isMock={mockAi}
             // key để form reset khi có lần trích xuất mới sau router.refresh()
             key={latestExtraction.id}
             initial={extraction}

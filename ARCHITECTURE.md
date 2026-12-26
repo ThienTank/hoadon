@@ -25,10 +25,21 @@ src/app/api/              # Backend API chạy ở server
 src/lib/db.ts             # Prisma singleton, server-only
 src/lib/storage.ts        # Neon Object Storage client, server-only
 src/lib/invoice-schema.ts # Schema và business rules
+src/lib/invoice-diff.ts   # So sánh bản AI gốc với bản người dùng sửa
+src/lib/extractor.ts      # Mock AI extraction (chưa có AI thật)
 src/lib/file-hash.ts      # SHA-256 utility
+src/tests/                # Integration test API/DB (cần RUN_DB_TESTS=1)
 prisma/schema.prisma      # Database schema
 neon.ts                   # Neon infrastructure configuration
+vitest.config.mts         # Cấu hình Vitest (alias @, nạp env cho test)
 ```
+
+## Kiểm thử
+
+- Unit test đặt cạnh module (`src/lib/*.test.ts`), chạy mặc định bằng `npm test` — không cần DB hay mạng.
+- Integration test ở `src/tests/api-integration.test.ts`: import trực tiếp route handler `POST` (`extract` / `approve` / `reject`), thao tác DB thật bằng Prisma và tự xoá document test (cascade) ở `afterAll`.
+- Integration test bị skip mặc định vì môi trường hiện tại trỏ vào branch `production` của Neon; bật có chủ đích bằng `RUN_DB_TESTS=1 npm test` (PowerShell: `$env:RUN_DB_TESTS='1'; npm test; Remove-Item Env:RUN_DB_TESTS`).
+- Chưa đưa `npm test` vào CI; khi có Neon branch riêng cho test/CI mới nên bỏ cơ chế skip.
 
 ## Luồng upload
 
@@ -72,9 +83,20 @@ neon.ts                   # Neon infrastructure configuration
 1. `/documents` link sang `/documents/[id]`.
 2. Server Component query document + `Extraction` mới nhất; parse `rawJson` bằng `invoiceExtractionSchema.safeParse`.
 3. Bên trái (`DocumentPreview`): gọi `GET /api/documents/[id]/download?disposition=inline` để hiển thị ảnh/PDF gốc với zoom; nút tải file dùng URL attachment mặc định; link hết hạn 5 phút nên có nút làm mới.
-4. Bên phải (`ReviewForm`): điền sẵn dữ liệu trích xuất; `evaluateExtraction()` chạy phía client khi sửa để highlight cảnh báo live. Chỉnh sửa chưa lưu vào DB.
+4. Bên phải (`ReviewForm`): điền sẵn dữ liệu trích xuất; `evaluateExtraction()` chạy phía client khi sửa để highlight cảnh báo live. Khi `MOCK_AI=true`, form và header hiển thị badge “Dữ liệu mock / không đọc từ file”.
 5. (`ExtractButton`) gọi `POST /api/documents/[id]/extract` nếu chưa có extraction hoặc muốn trích xuất lại, sau đó `router.refresh()`.
-6. Approve / Reject + AuditLog sẽ được nối ở bước #5.
+6. Người dùng sửa dữ liệu rồi bấm Duyệt hoặc Từ chối → gọi API approve/reject (mục dưới). Chỉnh sửa chưa lưu DB cho đến khi bấm Duyệt.
+
+## Luồng approve / reject
+
+1. `POST /api/documents/[id]/approve` với body `{ extraction }` hoặc `POST /api/documents/[id]/reject` với body `{ reason? }`.
+2. API kiểm tra document theo `id` + `workspaceId` (404) và chỉ cho phép khi `Document.status = needs_review` (409 nếu khác).
+3. **Approve:** validate `extraction` bằng Zod `invoiceExtractionSchema`; so sánh với `Extraction.rawJson` mới nhất bằng `diffExtraction()`; transaction gồm:
+   - `updateMany` chuyển `status: needs_review → approved` (count = 0 → rollback + 409).
+   - Tạo `Invoice`: `totalCents` BigInt, `issuedDate` Date (UTC từ `YYYY-MM-DD`), `normalizedJson = { ...extraction, flags }`.
+   - Tạo `AuditLog` action `approved`: `extractionId`, `changedFields`, `changes`, `flagsBefore`, `flagsAfter`.
+4. **Reject:** transaction gồm `updateMany` chuyển `needs_review → rejected` (count = 0 → rollback + 409) và `AuditLog` action `rejected` với `{ reason, flags }`; không tạo `Invoice`.
+5. `Extraction.rawJson` không bao giờ bị sửa; `userId` của `AuditLog` hiện là `null` vì chưa có auth.
 
 ## Neon connection policy
 
@@ -98,7 +120,7 @@ Document queued
   → Zod parse
   → evaluateExtraction() → flags
   → lưu Extraction + Document.status = needs_review (hoặc failed nếu lỗi kỹ thuật)
-  → /documents/[id]: xem file gốc + sửa dữ liệu (client, chưa lưu DB)
-  → User sửa và approve/reject        # bước tiếp theo
-  → Transaction cập nhật Invoice + AuditLog
+  → /documents/[id]: xem file gốc + sửa dữ liệu
+  → POST /api/documents/[id]/approve (hoặc /reject)
+  → Transaction: Document.status + Invoice (approve) + AuditLog.diffJson
 ```

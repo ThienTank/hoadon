@@ -1,5 +1,48 @@
 # Changelog
 
+## 2026-12-26 — Test tự động (Vitest): unit và integration API/DB
+
+### Added
+
+- `vitest` (devDependency) và script `npm test` (`vitest run`).
+- `vitest.config.mts`: alias `@` → `src/`, nạp `.env`/`.env.local` vào `process.env` cho test cần DB.
+- Unit test domain logic:
+  - `src/lib/invoice-schema.test.ts`: validate Zod (giá trị hợp lệ, nullable, mặc định `currency = VND`, các trường sai).
+  - `src/lib/rule-engine.test.ts`: các nhánh `LINE_ITEMS_MISMATCH`, `LOW_CONFIDENCE` (biên 0,8), `MISSING_DATE`, gộp nhiều cờ.
+  - `src/lib/invoice-diff.test.ts`: không đổi, đổi trường nguyên thuỷ, đổi ngày + `lineItems`.
+  - `src/lib/extractor.test.ts`: `isMockAiEnabled`, mock ổn định theo `storageKey`, bao phủ 3 nhánh cờ, lỗi khi `MOCK_AI=false`.
+- `src/tests/api-integration.test.ts`: integration test gọi trực tiếp route handler (`extract`, `approve`, `reject`) kết hợp DB thật; mặc định bị skip, bật bằng `RUN_DB_TESTS=1 npm test`. Bao phủ 404/400, extract → approve (Invoice + AuditLog diff + 409 khi chốt lại), extract → reject (không Invoice + AuditLog reason/flags + 409), 409 trên document `queued`, và race approve/reject đồng thời (chỉ một request 201, còn lại 409).
+
+### Changed
+
+- Cập nhật `README.md`, `PROJECT_STATUS.md`, `ARCHITECTURE.md` và thêm ADR-009 trong `DECISIONS.md`.
+
+### Verified
+
+- `npm test`: 19 unit test pass, 6 integration test skipped.
+- `RUN_DB_TESTS=1 npm test`: 25 test pass; document test đã được dọn sạch khỏi DB.
+- `npm run lint` và `npm run build` pass.
+
+## 2026-12-26 — Approve/reject transaction, audit log và cảnh báo dữ liệu mock
+
+### Added
+
+- `POST /api/documents/[id]/approve`: validate `{ extraction }` bằng Zod; chỉ document `needs_review`; transaction cập nhật `Document.status = approved`, tạo `Invoice` (`totalCents` BigInt, `issuedDate` Date, `normalizedJson` kèm flags) và ghi `AuditLog` action `approved` với diff so với bản AI gốc.
+- `POST /api/documents/[id]/reject`: nhận `{ reason? }`; chỉ document `needs_review`; transaction cập nhật `Document.status = rejected` và ghi `AuditLog` action `rejected`, không tạo `Invoice`.
+- `src/lib/invoice-diff.ts`: `diffExtraction()` so sánh bản AI (`Extraction.rawJson`) với bản người dùng sửa.
+- Chống 2 request quyết định đồng thời bằng `updateMany` có điều kiện `status = needs_review` trong transaction → 409.
+- Nút “Duyệt hóa đơn” / “Từ chối” trên form review gọi API, hiển thị lỗi và quay về `/documents` sau khi thành công.
+- Badge “Mock AI — không đọc từ file” và “Dữ liệu mock” trên UI khi `MOCK_AI=true` để tránh nhầm với kết quả trích xuất thật.
+
+### Changed
+
+- Cập nhật `PROJECT_STATUS.md`, `ARCHITECTURE.md` và thêm ADR-008 trong `DECISIONS.md`.
+
+### Pending
+
+- Test tự động.
+- Trích xuất AI Vision thật (thay mock; cần chọn nhà cung cấp + API key).
+
 ## 2026-12-25 — Màn hình review split-view
 
 ### Added
@@ -17,7 +60,6 @@
 
 ### Pending
 
-- Approve/reject transaction và audit log.
 - Test tự động.
 - GitHub repository.
 

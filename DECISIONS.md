@@ -48,3 +48,17 @@ File này ghi lại các quyết định để sau này không phải đoán l�
 - **Quyết định:** `GET /api/documents/[id]/download` nhận `?disposition=inline` để trả URL xem trước (`inline`), mặc định vẫn là `attachment`. Form review ở `/documents/[id]` giữ chỉnh sửa trong state React, chưa ghi DB; nút Duyệt/Từ chối sẽ gửi dữ liệu trong transaction ở bước sau.
 - **Lý do:** Bucket private và không muốn stream bytes qua server Next.js; tách phạm vi màn hình review khỏi transaction approve/reject để làm từng bước nhỏ, dễ kiểm tra.
 - **Khi xem xét lại:** Khi cần lưu nháp (draft) nhiều người cùng sửa hoặc cần giữ chỉnh sửa khi reload trang.
+
+## ADR-008 — Phê duyệt bằng transaction có điều kiện status; diff lưu trong `AuditLog.diffJson`
+
+- **Trạng thái:** Accepted
+- **Quyết định:** Approve/reject chỉ áp dụng cho document `needs_review`. Trong `$transaction` dùng `updateMany` với điều kiện `status = needs_review` để chống 2 request quyết định đồng thời (count = 0 → rollback + 409). Approve tạo `Invoice` từ dữ liệu người dùng đã sửa và ghi `AuditLog` (`approved`) gồm `changedFields`, `changes`, `flagsBefore`, `flagsAfter`; reject chỉ đổi status + ghi `AuditLog` (`rejected`) với `reason`, `flags`. Không sửa `Extraction.rawJson` để giữ lịch sử AI gốc.
+- **Lý do:** Đảm bảo toàn vẹn dữ liệu tài chính và audit trail; người duyệt vẫn được phép duyệt dù còn cờ cảnh báo, nhưng mọi khác biệt so với AI đều được ghi lại.
+- **Khi xem xét lại:** Khi có auth thật (gán `AuditLog.userId`) hoặc khi cần cho phép sửa lại Invoice đã duyệt.
+
+## ADR-009 — Dùng Vitest; integration test API/DB bị gate bởi `RUN_DB_TESTS`
+
+- **Trạng thái:** Accepted
+- **Quyết định:** Dùng Vitest cho unit test domain logic (schema, rule engine, diff, extractor mock) và integration test gọi trực tiếp route handler kết hợp Prisma. Integration test đặt ở `src/tests/`, mặc định skip; chỉ chạy khi `RUN_DB_TESTS=1`. `vitest.config.mts` nạp env từ `.env`/`.env.local` để test DB dùng được `DATABASE_URL` mà không hard-code secret.
+- **Lý do:** Unit test nhanh, thuần logic, không cần DB; integration test xác nhận transaction/audit log thật nhưng môi trường dev hiện đang trỏ vào branch `production` của Neon nên không được tự động chạy/ghi dữ liệu mỗi lần `npm test`. Test tự tạo document với `storageKey` của document mẫu và xoá sạch (cascade) sau khi chạy.
+- **Khi xem xét lại:** Khi có Neon branch riêng cho test/CI hoặc có database test cục bộ → bỏ gate `RUN_DB_TESTS` và chạy integration test trong CI trên branch đó.

@@ -18,7 +18,7 @@
 - Neon PostgreSQL
 - Zod
 - Tailwind CSS
-- Neon Object Storage (đã khai báo bucket `uploads`, chưa dùng trong API hiện tại)
+- Neon Object Storage (bucket `uploads` private, dùng cho upload/download)
 
 ## Chạy local
 
@@ -33,6 +33,8 @@ Mở `http://localhost:3000`.
 
 ```bash
 npm run lint          # Kiểm tra lint
+npm test              # Chạy unit test (Vitest), integration test DB bị skip
+RUN_DB_TESTS=1 npm test  # Chạy thêm integration test API/DB (PowerShell: $env:RUN_DB_TESTS='1'; npm test)
 npm run build         # Kiểm tra production build
 npm run db:generate   # Generate Prisma Client
 npm run db:migrate    # Tạo và chạy migration

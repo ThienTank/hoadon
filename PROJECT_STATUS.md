@@ -4,9 +4,9 @@
 
 ## Cập nhật gần nhất
 
-- **Ngày:** 2026-12-25
-- **Mốc:** Hoàn thiện download/presigned URL, mock AI extraction, rule engine và màn hình review split-view.
-- **Trạng thái:** Build và lint pass; database đã có migration khởi tạo trên Neon.
+- **Ngày:** 2026-12-26
+- **Mốc:** Hoàn thiện transaction approve/reject, audit log, cảnh báo dữ liệu mock, unit test và integration test API/DB (Vitest).
+- **Trạng thái:** Build, lint, 19 unit test và 6 integration test (chạy có gate) đều pass; database đã có migration khởi tạo trên Neon.
 
 ## Mục tiêu hiện tại
 
@@ -67,18 +67,40 @@ Xây dựng MVP xử lý hóa đơn có upload, trích xuất dữ liệu, kiể
 - [x] Link từ `/documents` sang `/documents/[id]`.
 - [x] `getDownloadUrl()` hỗ trợ `disposition: "attachment" | "inline"`.
 
+### Approve / reject và audit log
+
+- [x] `POST /api/documents/[id]/approve`: body `{ extraction }` validate bằng Zod `invoiceExtractionSchema`; chỉ document `needs_review`; transaction cập nhật status `approved`, tạo `Invoice` (`totalCents` BigInt, `issuedDate` Date, `normalizedJson` kèm flags) và ghi `AuditLog` action `approved` kèm diff (`src/lib/invoice-diff.ts`: `changedFields`, `changes`, `flagsBefore`, `flagsAfter`).
+- [x] `POST /api/documents/[id]/reject`: body `{ reason? }`; chỉ document `needs_review`; transaction cập nhật status `rejected` và ghi `AuditLog` action `rejected` (`reason`, `flags`), không tạo `Invoice`.
+- [x] Chống 2 request approve/reject đồng thời bằng `updateMany` có điều kiện `status = needs_review` trong transaction → 409.
+- [x] Form review: nút “Duyệt hóa đơn” / “Từ chối” gọi API, hiển thị lỗi, quay về `/documents` sau khi thành công.
+- [x] Badge “Mock AI — không đọc từ file” và “Dữ liệu mock” trên UI khi `MOCK_AI=true`.
+- [x] `Extraction.rawJson` giữ nguyên bản AI gốc; chỉ `Invoice` lưu bản người dùng đã sửa.
+
+### Kiểm thử tự động
+
+- [x] Cài `vitest` (devDependency) và thêm script `npm test` (`vitest run`).
+- [x] `src/lib/invoice-schema.test.ts`: validate Zod cho dữ liệu hợp lệ, nullable, số lượng/tổng tiền/ngày/confidence/currency/mô tả.
+- [x] `src/lib/rule-engine.test.ts`: các nhánh `LINE_ITEMS_MISMATCH`, `LOW_CONFIDENCE` (biên 0,8), `MISSING_DATE`, gộp nhiều cờ.
+- [x] `src/lib/invoice-diff.test.ts`: không đổi, đổi trường nguyên thuỷ, đổi ngày + `lineItems`.
+- [x] `src/lib/extractor.test.ts`: `isMockAiEnabled`, mock ổn định theo `storageKey`, bao phủ đủ 3 nhánh cờ, lỗi khi `MOCK_AI=false`.
+- [x] `vitest.config.mts`: alias `@` → `src/`, nạp `.env`/`.env.local` vào `process.env` cho test cần DB.
+- [x] `src/tests/api-integration.test.ts`: gọi trực tiếp route handler `extract`/`approve`/`reject` + DB thật; bao phủ 404/400, extract → approve (Invoice + AuditLog diff + 409 khi chốt lại), extract → reject (không Invoice + AuditLog + 409), 409 trên document `queued`, race approve/reject đồng thời (một request 201, một 409). Mặc định skip; bật bằng `RUN_DB_TESTS=1 npm test`; tự xoá document test sau khi chạy.
+
 ## Đang làm
 
-- Đang chuẩn bị transaction approve/reject và audit log.
+- Đã sẵn sàng cho bước tiếp theo: tích hợp trích xuất AI Vision thật (đang chờ chọn nhà cung cấp + API key) — đây là việc còn lại duy nhất của roadmap MVP.
 
 ## Vấn đề và lưu ý
 
-- Chưa có Git repository hoặc GitHub remote.
-- Chưa có test tự động cho schema, rule engine và API.
-- `npm audit` đang báo dependency vulnerability; chưa chạy `npm audit fix` vì có thể gây breaking changes.
+- Đã có Git repository + GitHub remote `origin` → `ThienTank/hoadon` (nhánh `main`); cần commit/push đều đặn.
+- Integration test tự động bị skip mặc định vì môi trường dev đang trỏ vào Neon branch `production`; cần Neon branch riêng cho test/CI trước khi bỏ gate `RUN_DB_TESTS`.
+- Chưa có CI (GitHub Actions) chạy `npm test`, `npm run lint`, `npm run build`.
+- `npm audit` đang báo 4 high severity vulnerabilities; chưa chạy `npm audit fix` vì có thể gây breaking changes.
 - Docker chưa cần cho giai đoạn hiện tại.
-- Form review mới chỉnh sửa ở client, chưa lưu DB; nút Duyệt / Từ chối đang disabled và reload trang sẽ mất chỉnh sửa.
-- `MOCK_AI=true` cần có trong `.env.local` để bật mock; khi tắt chưa có nhà cung cấp AI thật.
+- Chưa có trích xuất AI thật: `MOCK_AI=true` chỉ trả 3 mẫu giả cố định, không đọc nội dung file; cần chọn nhà cung cấp AI Vision + API key để thay mock.
+- `MOCK_AI=true` cần có trong `.env.local` để bật mock; khi tắt extractor báo lỗi vì chưa có nhà cung cấp AI thật.
+- Form review lưu chỉnh sửa vào DB khi bấm Duyệt; reload trang trước khi duyệt sẽ mất chỉnh sửa.
+- `AuditLog.userId` hiện là `null` vì chưa có đăng nhập.
 
 ## Bước tiếp theo được đề xuất
 
@@ -86,19 +108,23 @@ Xây dựng MVP xử lý hóa đơn có upload, trích xuất dữ liệu, kiể
 2. [x] Thêm mock AI extraction.
 3. [x] Gắn rule engine vào extraction flow.
 4. [x] Tạo màn hình review split-view.
-4. [ ] Tạo màn hình review split-view.
-5. [ ] Tạo transaction approve/reject và audit log.
-6. [ ] Viết unit/integration test.
-7. [ ] Tạo Git repository và GitHub remote.
+5. [x] Tạo transaction approve/reject và audit log.
+6. [x] Viết unit test (Vitest).
+7. [x] Tạo Git repository và GitHub remote.
+8. [ ] Thay mock bằng trích xuất AI Vision thật (cần API key).
+9. [x] Viết integration test API/DB (extract, approve, reject) — gated bằng `RUN_DB_TESTS=1`.
 
 ## Kiểm tra gần nhất
 
+- `npm test` — pass: 4 test files, 19 tests (1 file integration skipped, 6 tests skipped), Vitest 5.1.2.
+- `RUN_DB_TESTS=1 npm test` — pass: 5 test files, 25 tests; đã kiểm tra DB chỉ còn document gốc `cmy2oerea0001vej8gblorioc`.
 - `npm run lint` — pass.
 - `npm run build` — pass.
-- Route: `/`, `/documents`, `/documents/[id]`, `/api/documents`, `/api/documents/[id]/download`, `/api/documents/[id]/extract`.
+- Route: `/`, `/documents`, `/documents/[id]`, `/api/documents`, `/api/documents/[id]/download`, `/api/documents/[id]/extract`, `/api/documents/[id]/approve`, `/api/documents/[id]/reject`.
 - Test tay `POST /api/documents/[id]/extract`: id không tồn tại → 404; document thật → 201 kèm `flags`, `Document.status = needs_review`, `Extraction.normalizedJson` chứa `flags`; chạy lại tăng `attempt`.
-- Test tay `/documents/[id]`: document thật → 200 (hiển thị file gốc, form, cảnh báo `LINE_ITEMS_MISMATCH`); id không tồn tại → 404.
+- Test tay `/documents/[id]`: document thật → 200 (hiển thị file gốc, form, badge mock, cảnh báo `LINE_ITEMS_MISMATCH`); id không tồn tại → 404.
 - Test tay `/api/documents/[id]/download?disposition=inline`: URL trả header `Content-Disposition: inline`, còn mặc định là `attachment`.
+- Test integration approve/reject bằng script tạm (đã xoá document test sau khi chạy): approve sửa dữ liệu → 201, tạo `Invoice` + `AuditLog` diff đúng, `flagsBefore/After` đúng; reject → 201, không tạo `Invoice`, `AuditLog` đúng; approve/reject lại hoặc trên document chưa `needs_review` → 409; body sai → 400; id lạ → 404.
 
 ## Mẫu cập nhật sau mỗi phiên code
 
