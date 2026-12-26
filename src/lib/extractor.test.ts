@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { extractInvoice, getGeminiModel, isGeminiConfigured, isMockAiEnabled } from "./extractor";
+import {
+  extractInvoice,
+  getGeminiModel,
+  getGeminiModels,
+  isGeminiConfigured,
+  isMockAiEnabled,
+} from "./extractor";
 import { evaluateExtraction, invoiceExtractionSchema, type InvoiceExtraction } from "./invoice-schema";
 
 const mocks = vi.hoisted(() => {
@@ -110,10 +116,13 @@ describe("extractor (Gemini)", () => {
     expect(isGeminiConfigured()).toBe(true);
 
     vi.stubEnv("GEMINI_MODEL", "");
-    expect(getGeminiModel()).toBe("gemini-3.8-flash");
+    expect(getGeminiModel()).toBe("gemini-3.1-flash-lite");
+    expect(getGeminiModels()).toEqual(["gemini-3.1-flash-lite", "gemini-flash-lite-latest"]);
 
     vi.stubEnv("GEMINI_MODEL", "gemini-test-model");
     expect(getGeminiModel()).toBe("gemini-test-model");
+    vi.stubEnv("GEMINI_FALLBACK_MODELS", "fallback-a, fallback-b, fallback-a, gemini-test-model");
+    expect(getGeminiModels()).toEqual(["gemini-test-model", "fallback-a", "fallback-b"]);
   });
 
   it("MOCK_AI=false + có key: đọc bytes từ storage, gọi Gemini với schema và trả dữ liệu đã validate", async () => {
@@ -173,6 +182,50 @@ describe("extractor (Gemini)", () => {
 
     mocks.generateContent.mockResolvedValueOnce({ text: "not-json" });
     await expect(extractInvoice(input)).rejects.toThrow("Gemini trả về JSON không hợp lệ.");
+  });
+
+  it("tự chuyển sang model dự phòng khi model chính quá tải (503)", async () => {
+    vi.stubEnv("MOCK_AI", "false");
+    vi.stubEnv("GEMINI_API_KEY", "test-key");
+    vi.stubEnv("GEMINI_MODEL", "primary-model");
+    vi.stubEnv("GEMINI_FALLBACK_MODELS", "fallback-a,fallback-b");
+    mocks.generateContent
+      .mockRejectedValueOnce(
+        new Error(
+          '{"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}',
+        ),
+      )
+      .mockResolvedValueOnce({ text: JSON.stringify(geminiExtraction) });
+    const loadFile = vi.fn().mockResolvedValue({ bytes: sampleBytes, mimeType: "image/png" });
+
+    const result = await extractInvoice({
+      storageKey: "documents/x.png",
+      fileName: "x.png",
+      loadFile,
+    });
+
+    expect(result).toEqual(geminiExtraction);
+    expect(mocks.generateContent).toHaveBeenCalledTimes(2);
+    expect(mocks.generateContent.mock.calls[0]?.[0]).toMatchObject({ model: "primary-model" });
+    expect(mocks.generateContent.mock.calls[1]?.[0]).toMatchObject({ model: "fallback-a" });
+  });
+
+  it("báo lỗi quá tải dễ hiểu khi tất cả model đều 503", async () => {
+    vi.stubEnv("MOCK_AI", "false");
+    vi.stubEnv("GEMINI_API_KEY", "test-key");
+    vi.stubEnv("GEMINI_MODEL", "primary-model");
+    vi.stubEnv("GEMINI_FALLBACK_MODELS", "fallback-a");
+    mocks.generateContent.mockRejectedValue(
+      new Error(
+        '{"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}',
+      ),
+    );
+    const loadFile = vi.fn().mockResolvedValue({ bytes: sampleBytes, mimeType: "image/png" });
+
+    await expect(
+      extractInvoice({ storageKey: "documents/x.png", fileName: "x.png", loadFile }),
+    ).rejects.toThrow("Model Gemini đang quá tải tạm thời (503).");
+    expect(mocks.generateContent).toHaveBeenCalledTimes(2);
   });
 
   it("chuyển lỗi billing/permission của Gemini thành thông báo dễ hiểu", async () => {

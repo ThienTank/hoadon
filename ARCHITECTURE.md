@@ -75,12 +75,12 @@ vitest.config.mts         # Cấu hình Vitest (alias @, nạp env cho test)
 3. API chuyển `Document.status = processing` và tính `attempt` kế tiếp.
 4. `src/lib/extractor.ts` chọn chế độ:
    - `MOCK_AI=true`: trả mẫu mock cố định chọn theo `storageKey`, không đọc file.
-   - `MOCK_AI=false` + `GEMINI_API_KEY`: gọi `downloadDocument(storageKey)` đọc bytes từ bucket private (server-only), gửi `inlineData` (base64 + MIME type) kèm prompt tiếng Việt tới Gemini API (`GEMINI_MODEL`, mặc định `gemini-3.8-flash`) với `responseMimeType = application/json` và `responseSchema` cố định, `temperature = 0`, timeout 60 giây.
+   - `MOCK_AI=false` + `GEMINI_API_KEY`: gọi `downloadDocument(storageKey)` đọc bytes từ bucket private (server-only), gửi `inlineData` (base64 + MIME type) kèm prompt tiếng Việt tới Gemini API với `responseMimeType = application/json`, `responseSchema` cố định, `temperature = 0`, timeout 60 giây. Model chính lấy từ `GEMINI_MODEL` (mặc định `gemini-3.1-flash-lite`); nếu gặp lỗi tạm thời (`503`, `429`, `404`, timeout) sẽ tự thử lần lượt các model trong `GEMINI_FALLBACK_MODELS` (mặc định `gemini-flash-lite-latest`). Lỗi `403`/key/billing dừng ngay.
    - `MOCK_AI=false` + thiếu key: ném lỗi cấu hình.
 5. Kết quả (mock hoặc JSON từ Gemini) được parse bằng `invoiceExtractionSchema` (Zod).
 6. `evaluateExtraction()` chạy rule engine để sinh `flags` (`LINE_ITEMS_MISMATCH`, `LOW_CONFIDENCE`, `MISSING_DATE`).
 7. Transaction lưu `Extraction` (`rawJson`, `normalizedJson = { ...extraction, flags }`, `confidence`, `attempt`) và chuyển `Document.status = needs_review`.
-8. Nếu extractor lỗi kỹ thuật (Gemini 403/429/timeout, JSON sai schema, đọc storage lỗi…): ghi `Extraction` thất bại kèm `errorMessage`, chuyển `Document.status = failed`, trả HTTP 500 kèm `detail`; lỗi billing/permission/key/quota của Gemini được rút gọn thành thông báo tiếng Việt dễ hiểu. Document `failed` có thể gọi lại endpoint để chạy lại.
+8. Nếu extractor lỗi kỹ thuật (Gemini 403/503/429/timeout, JSON sai schema, đọc storage lỗi…): ghi `Extraction` thất bại kèm `errorMessage`, chuyển `Document.status = failed`, trả HTTP 500 kèm `detail`; lỗi billing/permission/key/quota/quá tải/model không khả dụng của Gemini được rút gọn thành thông báo tiếng Việt dễ hiểu. Document `failed` có thể gọi lại endpoint để chạy lại.
 
 ## Luồng review UI
 

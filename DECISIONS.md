@@ -70,3 +70,10 @@ File này ghi lại các quyết định để sau này không phải đoán l�
 - **Lý do:** Gemini hỗ trợ đọc ảnh/PDF trực tiếp; structured output giảm lỗi parse JSON; giữ API key và bytes file ở server; cấu trúc input có `loadFile` giúp unit test mock SDK không cần mạng hay storage.
 - **Hệ quả / giới hạn:** File inline bị giới hạn bởi request size của Gemini (upload hiện tối đa 10MB nên còn trong ngưỡng); nếu tăng giới hạn file cần chuyển sang Files API. Project của API key phải có quyền dùng Gemini (project chưa bật billing có thể bị 403 dù key hợp lệ). Dữ liệu hóa đơn thật gửi lên Gemini cần cân nhắc chính sách dữ liệu của gói đang dùng.
 - **Khi xem xét lại:** Khi cần hỗ trợ nhiều nhà cung cấp AI, file lớn hơn, hoặc cần chạy AI trong hàng đợi/worker riêng.
+
+## ADR-011 — Đổi model mặc định sang `gemini-3.1-flash-lite` và tự fallback model khi quá tải
+
+- **Trạng thái:** Accepted
+- **Quyết định:** Model mặc định đổi từ `gemini-3.8-flash` sang `gemini-3.1-flash-lite`; thêm `GEMINI_FALLBACK_MODELS` (mặc định `gemini-flash-lite-latest`). `extractWithGemini()` thử lần lượt model chính rồi model dự phòng khi gặp lỗi tạm thời (`503 UNAVAILABLE`, `429 RESOURCE_EXHAUSTED`, `404 NOT_FOUND`, timeout, `ECONNRESET`); lỗi không thể khắc phục bằng đổi model (`403` billing/permission, key sai, `400`) dừng ngay. Lỗi 503/404 cũng được map sang thông báo tiếng Việt dễ hiểu.
+- **Lý do:** Test thật cho thấy `gemini-3.8-flash` đang quá tải/timeout, `gemini-flash-latest` trả 503, còn `gemini-2.5-flash`/`2.5-flash-lite` đã không còn cho user mới; `gemini-3.1-flash-lite` phản hồi ~0.8s và trích xuất đúng hóa đơn mẫu (HTTP 201, 3 dòng hàng, tổng tiền khớp). Fallback giúp chịu được các đợt quá tải ngắn của từng model.
+- **Khi xem xét lại:** Khi Google đổi tên/khai tử model, hoặc khi cần độ chính xác cao hơn cho hóa đơn phức tạp → đặt `GEMINI_MODEL=gemini-3.5-flash` (hoặc model Pro) và chỉnh danh sách fallback.

@@ -48,7 +48,8 @@ npm run db:seed       # Tạo dữ liệu seed tối thiểu
 - `MOCK_AI="true"`: trả 3 mẫu mock cố định, **không đọc file** (UI hiện badge “Mock AI — không đọc từ file”).
 - `MOCK_AI="false"` + có `GEMINI_API_KEY`: tải bytes file từ bucket private ở server, gửi Gemini API kèm prompt và JSON schema, validate kết quả bằng Zod rồi chạy rule engine (UI hiện badge “Gemini AI — đọc từ file”).
 - `MOCK_AI="false"` + thiếu `GEMINI_API_KEY`: extractor báo lỗi cấu hình và document chuyển `failed`.
-- `GEMINI_MODEL`: tuỳ chọn, mặc định `gemini-3.8-flash`; có thể đổi sang model khác mà key được phép dùng.
+- `GEMINI_MODEL`: tuỳ chọn, mặc định `gemini-3.1-flash-lite`; có thể đổi sang model khác mà key được phép dùng.
+- `GEMINI_FALLBACK_MODELS`: tuỳ chọn, danh sách model dự phòng cách nhau bởi dấu phẩy (mặc định `gemini-flash-lite-latest`), tự thử khi model chính gặp 503/429/404/timeout.
 - `GEMINI_API_KEY` chỉ đặt trong `.env.local` và chỉ dùng ở server; xem mẫu biến môi trường trong `.env.example`.
 - Nếu API key bị 403 do project chưa bật billing/free tier, lỗi được rút gọn và hiển thị trên trang `/documents/[id]`.
 

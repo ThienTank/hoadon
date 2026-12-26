@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-26 — Xử lý Gemini quá tải (503): đổi model mặc định và tự fallback
+
+### Fixed
+
+- `toFriendlyGeminiError()` map thêm lỗi `503 UNAVAILABLE / high demand` → thông báo tiếng Việt gợi ý thử lại hoặc đổi `GEMINI_MODEL`; map `404 NOT_FOUND / no longer available` → gợi ý đổi model (ví dụ `gemini-3.1-flash-lite`).
+- `extractWithGemini()` tự thử model dự phòng khi model chính gặp lỗi tạm thời (`503`, `429`, `404`, timeout, `ECONNRESET`); lỗi `403`/key/billing vẫn dừng ngay không fallback.
+- Model mặc định đổi từ `gemini-3.8-flash` (đang quá tải/timeout khi test thật) sang **`gemini-3.1-flash-lite`**; thêm biến `GEMINI_FALLBACK_MODELS` (mặc định `gemini-flash-lite-latest`).
+
+### Changed
+
+- `.env.local` và `.env.example`: `GEMINI_MODEL="gemini-3.1-flash-lite"`, `GEMINI_FALLBACK_MODELS="gemini-flash-lite-latest"`.
+- `src/lib/extractor.test.ts`: thêm test `getGeminiModels` (mặc định, override, dedupe), fallback khi model chính 503 và thông báo lỗi khi mọi model đều quá tải → tổng **28 unit test**.
+- Cập nhật `README.md`, `ARCHITECTURE.md`, `PROJECT_STATUS.md` và thêm ADR-011 trong `DECISIONS.md`.
+
+### Verified
+
+- Probe Gemini thật với key hiện tại: `gemini-3.8-flash` timeout >30s; `gemini-flash-latest` trả 503; `gemini-2.5-flash` / `gemini-2.5-flash-lite` trả 404 (không còn cho user mới); `gemini-3.1-flash-lite` và `gemini-flash-lite-latest` trả 200 (~0.8–1.2s cho prompt ngắn).
+- `POST /api/documents/[id]/extract` thật trên document `cmy2oerea0001vej8gblorioc`: **HTTP 201** sau ~4s, `attempt = 11`, `status = needs_review`, `flags = []`; dữ liệu trích từ đúng file: `invoiceNumber = "83"`, `issuedDate = "2010-07-22"`, `totalCents = 1532000`, `lineItems` = Bia 333 (20.000) + Áo sơ mi giặt ủi (12.000) + Tiền phòng (1.500.000), `vendorName = null`, `confidence = 0.95`.
+- Temp document test đã xoá sạch; `npm test` 28 unit pass (6 integration skipped), `RUN_DB_TESTS=1 npm test` 34 pass, `npm run lint` và `npm run build` pass.
+
 ## 2026-12-26 — Tích hợp Gemini AI Vision thay mock (khi tắt MOCK_AI)
 
 ### Added

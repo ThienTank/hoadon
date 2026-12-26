@@ -14,7 +14,8 @@ export type ExtractInvoiceInput = {
   loadFile?: (storageKey: string) => Promise<LoadedDocumentFile>;
 };
 
-const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
+const DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite";
+const DEFAULT_GEMINI_FALLBACK_MODELS = ["gemini-flash-lite-latest"];
 
 // Các mẫu mock cố định, mỗi mẫu nhắm vào một nhánh của rule engine:
 // 0: hợp lệ, 1: lệch tổng dòng hàng, 2: độ tin cậy thấp + thiếu ngày.
@@ -159,6 +160,17 @@ export function getGeminiModel() {
   return process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
 }
 
+// Danh sách model theo thứ tự thử: model chính rồi các model dự phòng khi model chính quá tải.
+export function getGeminiModels() {
+  const primary = getGeminiModel();
+  const rawFallback = process.env.GEMINI_FALLBACK_MODELS?.trim();
+  const fallbacks = (
+    rawFallback ? rawFallback.split(",").map((model) => model.trim()) : DEFAULT_GEMINI_FALLBACK_MODELS
+  ).filter((model) => model.length > 0 && model !== primary);
+
+  return [primary, ...new Set(fallbacks)];
+}
+
 // Chọn mẫu ổn định theo storageKey để upload lại cùng file cho cùng kết quả mock.
 function pickMockSample(seed: string) {
   let hash = 0;
@@ -179,14 +191,43 @@ export function toFriendlyGeminiError(error: unknown): string {
   if (message.includes("RESOURCE_EXHAUSTED") || message.includes("429")) {
     return "Gemini API đã hết hạn mức (quota). Thử lại sau ít phút.";
   }
+  if (message.includes("UNAVAILABLE") || message.includes("503") || message.includes("high demand")) {
+    return "Model Gemini đang quá tải tạm thời (503). Hãy thử lại sau ít phút hoặc đổi model trong GEMINI_MODEL.";
+  }
+  if (message.includes("NOT_FOUND") || message.includes("404") || message.includes("no longer available")) {
+    return "Model Gemini không khả dụng với API key này. Hãy đổi GEMINI_MODEL (ví dụ gemini-3.1-flash-lite).";
+  }
   if (message.includes("PERMISSION_DENIED") || message.includes("403")) {
     return "Gemini API từ chối quyền truy cập. Kiểm tra billing và quyền của API key.";
   }
-  if (message.includes("timeout") || message.includes("ETIMEDOUT") || message.includes("aborted")) {
+  if (
+    message.toLowerCase().includes("timeout") ||
+    message.includes("ETIMEDOUT") ||
+    message.includes("aborted")
+  ) {
     return "Gọi Gemini API quá thời gian chờ.";
   }
 
   return message.length > 500 ? `${message.slice(0, 500)}…` : message;
+}
+
+// Lỗi tạm thời/không khả dụng của một model → thử model kế tiếp trong danh sách dự phòng.
+function isRetryableGeminiError(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return (
+    message.includes("UNAVAILABLE") ||
+    message.includes("503") ||
+    message.includes("high demand") ||
+    message.includes("RESOURCE_EXHAUSTED") ||
+    message.includes("429") ||
+    message.includes("NOT_FOUND") ||
+    message.includes("404") ||
+    message.includes("no longer available") ||
+    message.toLowerCase().includes("timeout") ||
+    message.includes("ETIMEDOUT") ||
+    message.includes("aborted") ||
+    message.includes("ECONNRESET")
+  );
 }
 
 async function extractWithGemini(input: ExtractInvoiceInput): Promise<InvoiceExtraction> {
@@ -209,21 +250,31 @@ async function extractWithGemini(input: ExtractInvoiceInput): Promise<InvoiceExt
   });
 
   let response;
-  try {
-    response = await ai.models.generateContent({
-      model: getGeminiModel(),
-      contents: [
-        { inlineData: { mimeType, data: base64Data } },
-        { text: INVOICE_EXTRACTION_PROMPT },
-      ],
-      config: {
-        temperature: 0,
-        responseMimeType: "application/json",
-        responseSchema: GEMINI_INVOICE_SCHEMA,
-      },
-    });
-  } catch (error) {
-    throw new Error(toFriendlyGeminiError(error), { cause: error });
+  let lastError: unknown;
+  for (const model of getGeminiModels()) {
+    try {
+      response = await ai.models.generateContent({
+        model,
+        contents: [
+          { inlineData: { mimeType, data: base64Data } },
+          { text: INVOICE_EXTRACTION_PROMPT },
+        ],
+        config: {
+          temperature: 0,
+          responseMimeType: "application/json",
+          responseSchema: GEMINI_INVOICE_SCHEMA,
+        },
+      });
+      break;
+    } catch (error) {
+      lastError = error;
+      if (!isRetryableGeminiError(error)) {
+        throw new Error(toFriendlyGeminiError(error), { cause: error });
+      }
+    }
+  }
+  if (!response) {
+    throw new Error(toFriendlyGeminiError(lastError), { cause: lastError });
   }
 
   const text = response.text?.trim();
