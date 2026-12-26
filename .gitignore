@@ -8,3 +8,7 @@ uploads/
 generated/
 *.log
 .neon
+
+# Công cụ skill / agent sinh ra khi làm việc local
+.agents/
+skills-lock.json
