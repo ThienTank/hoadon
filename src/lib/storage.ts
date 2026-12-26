@@ -14,6 +14,16 @@ export async function uploadDocument(key: string, body: Buffer, contentType: str
   return key;
 }
 
+// Đọc bytes file từ bucket private ở phía server (dùng cho AI Vision đọc nội dung file).
+export async function downloadDocument(key: string) {
+  const file = await files.download(key);
+  const arrayBuffer = await file.arrayBuffer();
+  return {
+    bytes: new Uint8Array(arrayBuffer),
+    mimeType: file.contentType,
+  };
+}
+
 export async function getDownloadUrl(
   key: string,
   fileName: string,

@@ -2,6 +2,7 @@ import { DocumentStatus } from "@prisma/client";
 import { db } from "@/lib/db";
 import { evaluateExtraction } from "@/lib/invoice-schema";
 import { extractInvoice } from "@/lib/extractor";
+import { downloadDocument } from "@/lib/storage";
 
 export const runtime = "nodejs";
 
@@ -18,7 +19,7 @@ export async function POST(
 
   const document = await db.document.findFirst({
     where: { id, workspaceId: MVP_WORKSPACE_ID },
-    select: { id: true, storageKey: true, fileName: true, status: true },
+    select: { id: true, storageKey: true, fileName: true, mimeType: true, status: true },
   });
 
   if (!document) {
@@ -53,6 +54,9 @@ export async function POST(
     extraction = await extractInvoice({
       storageKey: document.storageKey,
       fileName: document.fileName,
+      mimeType: document.mimeType,
+      // Chỉ được gọi khi không bật mock; mock không cần đọc bytes từ storage.
+      loadFile: downloadDocument,
     });
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : "Lỗi không xác định";
@@ -78,7 +82,10 @@ export async function POST(
       console.error("persist failed extraction failed", persistError);
     }
 
-    return Response.json({ message: "Không trích xuất được hóa đơn." }, { status: 500 });
+    return Response.json(
+      { message: "Không trích xuất được hóa đơn.", detail: errorMessage },
+      { status: 500 },
+    );
   }
 
   // Rule engine thuần code: quyết định cờ cảnh báo, không để AI tự chốt hợp lệ.

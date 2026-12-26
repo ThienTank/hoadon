@@ -13,6 +13,7 @@ Route Handler (src/app/api)
   ├─ kiểm tra file + SHA-256
   ├─ Zod/rule engine
   ├─ Neon Object Storage
+  ├─ Gemini API (AI Vision, chỉ khi MOCK_AI=false)
   └─ Prisma Client → Neon PostgreSQL
 ```
 
@@ -26,7 +27,7 @@ src/lib/db.ts             # Prisma singleton, server-only
 src/lib/storage.ts        # Neon Object Storage client, server-only
 src/lib/invoice-schema.ts # Schema và business rules
 src/lib/invoice-diff.ts   # So sánh bản AI gốc với bản người dùng sửa
-src/lib/extractor.ts      # Mock AI extraction (chưa có AI thật)
+src/lib/extractor.ts      # Mock AI + Gemini AI Vision extraction
 src/lib/file-hash.ts      # SHA-256 utility
 src/tests/                # Integration test API/DB (cần RUN_DB_TESTS=1)
 prisma/schema.prisma      # Database schema
@@ -67,23 +68,26 @@ vitest.config.mts         # Cấu hình Vitest (alias @, nạp env cho test)
 4. `getDownloadUrl()` tạo presigned URL từ bucket `uploads` (hết hạn 300 giây). Mặc định `Content-Disposition: attachment`; thêm `?disposition=inline` cho khung xem trước.
 5. API trả JSON `{ url, expiresIn }` với `Cache-Control: no-store`; browser tải file trực tiếp từ storage.
 
-## Luồng extraction (mock + rule engine)
+## Luồng extraction (Gemini / mock + rule engine)
 
 1. Client gọi `POST /api/documents/[id]/extract`.
 2. API tìm document theo `id` + `workspaceId`; không tìm thấy → HTTP 404. Document đã `approved` / `rejected` → HTTP 409.
 3. API chuyển `Document.status = processing` và tính `attempt` kế tiếp.
-4. `src/lib/extractor.ts` trả dữ liệu mock khi `MOCK_AI=true` (chọn mẫu ổn định theo `storageKey`).
-5. Kết quả được parse bằng `invoiceExtractionSchema` (Zod).
+4. `src/lib/extractor.ts` chọn chế độ:
+   - `MOCK_AI=true`: trả mẫu mock cố định chọn theo `storageKey`, không đọc file.
+   - `MOCK_AI=false` + `GEMINI_API_KEY`: gọi `downloadDocument(storageKey)` đọc bytes từ bucket private (server-only), gửi `inlineData` (base64 + MIME type) kèm prompt tiếng Việt tới Gemini API (`GEMINI_MODEL`, mặc định `gemini-3.8-flash`) với `responseMimeType = application/json` và `responseSchema` cố định, `temperature = 0`, timeout 60 giây.
+   - `MOCK_AI=false` + thiếu key: ném lỗi cấu hình.
+5. Kết quả (mock hoặc JSON từ Gemini) được parse bằng `invoiceExtractionSchema` (Zod).
 6. `evaluateExtraction()` chạy rule engine để sinh `flags` (`LINE_ITEMS_MISMATCH`, `LOW_CONFIDENCE`, `MISSING_DATE`).
 7. Transaction lưu `Extraction` (`rawJson`, `normalizedJson = { ...extraction, flags }`, `confidence`, `attempt`) và chuyển `Document.status = needs_review`.
-8. Nếu extractor lỗi kỹ thuật: ghi `Extraction` thất bại kèm `errorMessage`, chuyển `Document.status = failed`, trả HTTP 500; document `failed` có thể gọi lại endpoint để chạy lại.
+8. Nếu extractor lỗi kỹ thuật (Gemini 403/429/timeout, JSON sai schema, đọc storage lỗi…): ghi `Extraction` thất bại kèm `errorMessage`, chuyển `Document.status = failed`, trả HTTP 500 kèm `detail`; lỗi billing/permission/key/quota của Gemini được rút gọn thành thông báo tiếng Việt dễ hiểu. Document `failed` có thể gọi lại endpoint để chạy lại.
 
 ## Luồng review UI
 
 1. `/documents` link sang `/documents/[id]`.
 2. Server Component query document + `Extraction` mới nhất; parse `rawJson` bằng `invoiceExtractionSchema.safeParse`.
 3. Bên trái (`DocumentPreview`): gọi `GET /api/documents/[id]/download?disposition=inline` để hiển thị ảnh/PDF gốc với zoom; nút tải file dùng URL attachment mặc định; link hết hạn 5 phút nên có nút làm mới.
-4. Bên phải (`ReviewForm`): điền sẵn dữ liệu trích xuất; `evaluateExtraction()` chạy phía client khi sửa để highlight cảnh báo live. Khi `MOCK_AI=true`, form và header hiển thị badge “Dữ liệu mock / không đọc từ file”.
+4. Bên phải (`ReviewForm`): điền sẵn dữ liệu trích xuất; `evaluateExtraction()` chạy phía client khi sửa để highlight cảnh báo live. Khi `MOCK_AI=true`, form và header hiển thị badge “Dữ liệu mock / không đọc từ file”; khi dùng Gemini, header hiển thị badge “Gemini AI — đọc từ file”. Nếu lần trích xuất gần nhất lỗi, trang hiển thị `Extraction.errorMessage`.
 5. (`ExtractButton`) gọi `POST /api/documents/[id]/extract` nếu chưa có extraction hoặc muốn trích xuất lại, sau đó `router.refresh()`.
 6. Người dùng sửa dữ liệu rồi bấm Duyệt hoặc Từ chối → gọi API approve/reject (mục dưới). Chỉnh sửa chưa lưu DB cho đến khi bấm Duyệt.
 
@@ -111,12 +115,13 @@ vitest.config.mts         # Cấu hình Vitest (alias @, nạp env cho test)
 - `src/lib/storage.ts` dùng `files-sdk/neon`.
 - Credential lấy từ các biến `AWS_*` do Neon inject.
 - Khi cần tải/xem file, backend tạo presigned URL (`attachment` để tải, `inline` để xem trước); browser không nhận credential.
+- Khi chạy Gemini AI Vision, backend đọc bytes trực tiếp từ bucket bằng `files.download()` (`downloadDocument`) rồi gửi cho Gemini; bytes file và API key không đi xuống browser.
 
 ## Luồng tổng thể
 
 ```text
 Document queued
-  → POST /api/documents/[id]/extract (AI extraction hoặc MOCK_AI)
+  → POST /api/documents/[id]/extract (Gemini AI Vision hoặc MOCK_AI)
   → Zod parse
   → evaluateExtraction() → flags
   → lưu Extraction + Document.status = needs_review (hoặc failed nếu lỗi kỹ thuật)

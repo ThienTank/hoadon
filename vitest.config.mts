@@ -9,6 +9,8 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": fileURLToPath(new URL("./src", import.meta.url)),
+      // Test chạy ngoài Next server nên thay guard "server-only" bằng stub rỗng.
+      "server-only": fileURLToPath(new URL("./src/tests/server-only-stub.ts", import.meta.url)),
     },
   },
   test: {

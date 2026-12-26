@@ -11,7 +11,7 @@ type ExtractButtonProps = {
 
 export function ExtractButton({
   documentId,
-  label = "Chạy trích xuất (mock)",
+  label = "Chạy trích xuất",
   variant = "primary",
 }: ExtractButtonProps) {
   const router = useRouter();
@@ -23,8 +23,12 @@ export function ExtractButton({
     setError(null);
     try {
       const response = await fetch(`/api/documents/${documentId}/extract`, { method: "POST" });
-      const data = (await response.json()) as { message?: string };
-      if (!response.ok) throw new Error(data.message ?? "Trích xuất thất bại.");
+      const data = (await response.json()) as { message?: string; detail?: string };
+      if (!response.ok) {
+        throw new Error(
+          data.detail ? `${data.message ?? "Trích xuất thất bại."} ${data.detail}` : (data.message ?? "Trích xuất thất bại."),
+        );
+      }
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Trích xuất thất bại.");

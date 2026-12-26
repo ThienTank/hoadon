@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DocumentStatus } from "@prisma/client";
 import { db } from "@/lib/db";
-import { isMockAiEnabled } from "@/lib/extractor";
+import { getGeminiModel, isGeminiConfigured, isMockAiEnabled } from "@/lib/extractor";
 import { evaluateExtraction, invoiceExtractionSchema } from "@/lib/invoice-schema";
 import { DocumentPreview } from "@/components/document-preview";
 import { ExtractButton } from "@/components/extract-button";
@@ -52,7 +52,7 @@ export default async function DocumentReviewPage({
   const latestExtraction = await db.extraction.findFirst({
     where: { documentId: document.id },
     orderBy: { attempt: "desc" },
-    select: { id: true, attempt: true, rawJson: true, createdAt: true },
+    select: { id: true, attempt: true, rawJson: true, errorMessage: true, createdAt: true },
   });
 
   // Dữ liệu từ DB phải qua Zod trước khi hiển thị; bản ghi cũ/hỏng sẽ bị bỏ qua.
@@ -66,6 +66,7 @@ export default async function DocumentReviewPage({
     document.status === DocumentStatus.approved ||
     document.status === DocumentStatus.rejected;
   const mockAi = isMockAiEnabled();
+  const geminiAi = !mockAi && isGeminiConfigured();
 
   return (
     <main className="mx-auto min-h-screen max-w-7xl space-y-6 px-6 py-10">
@@ -91,6 +92,14 @@ export default async function DocumentReviewPage({
                 Mock AI — không đọc từ file
               </span>
             )}
+            {geminiAi && (
+              <span
+                className="rounded-full bg-sky-100 px-3 py-1 text-xs font-medium text-sky-800"
+                title={`Gemini API (${getGeminiModel()}) đọc nội dung file`}
+              >
+                Gemini AI — đọc từ file
+              </span>
+            )}
             <span
               className={`rounded-full px-3 py-1 text-sm font-medium ${statusClasses[document.status]}`}
             >
@@ -99,7 +108,7 @@ export default async function DocumentReviewPage({
             {!isFinal && (
               <ExtractButton
                 documentId={document.id}
-                label={extraction ? "Trích xuất lại (mock)" : "Chạy trích xuất (mock)"}
+                label={extraction ? "Trích xuất lại" : "Chạy trích xuất"}
                 variant={extraction ? "secondary" : "primary"}
               />
             )}
@@ -127,7 +136,11 @@ export default async function DocumentReviewPage({
         ) : (
           <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
             <h2 className="text-base font-semibold text-slate-900">Chưa có dữ liệu trích xuất</h2>
-            {latestExtraction ? (
+            {latestExtraction?.errorMessage ? (
+              <p className="mt-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm break-words text-red-700">
+                Lần trích xuất gần nhất thất bại: {latestExtraction.errorMessage}
+              </p>
+            ) : latestExtraction ? (
               <p className="mt-2 text-sm text-slate-600">
                 Bản ghi trích xuất gần nhất không vượt qua Zod hoặc sai định dạng. Hãy chạy lại
                 trích xuất để tạo dữ liệu mới.
@@ -135,8 +148,9 @@ export default async function DocumentReviewPage({
             ) : (
               <p className="mt-2 text-sm text-slate-600">
                 Document đang ở trạng thái “{statusLabels[document.status]}”. Chạy trích xuất
-                (mock khi <code className="rounded bg-slate-100 px-1">MOCK_AI=true</code>) để
-                sinh dữ liệu và đưa chứng từ sang bước review.
+                (Gemini AI đọc file, hoặc mock khi{" "}
+                <code className="rounded bg-slate-100 px-1">MOCK_AI=true</code>) để sinh dữ liệu
+                và đưa chứng từ sang bước review.
               </p>
             )}
 

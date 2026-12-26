@@ -1,9 +1,20 @@
+import { GoogleGenAI, Type, type Schema } from "@google/genai";
 import { invoiceExtractionSchema, type InvoiceExtraction } from "./invoice-schema";
+
+export type LoadedDocumentFile = {
+  bytes: Uint8Array;
+  mimeType: string;
+};
 
 export type ExtractInvoiceInput = {
   storageKey: string;
   fileName: string;
+  mimeType?: string;
+  // Callback đọc bytes từ storage; chỉ được gọi khi dùng AI thật (không gọi ở chế độ mock).
+  loadFile?: (storageKey: string) => Promise<LoadedDocumentFile>;
 };
+
+const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
 
 // Các mẫu mock cố định, mỗi mẫu nhắm vào một nhánh của rule engine:
 // 0: hợp lệ, 1: lệch tổng dòng hàng, 2: độ tin cậy thấp + thiếu ngày.
@@ -46,8 +57,106 @@ const MOCK_SAMPLES: InvoiceExtraction[] = [
   },
 ];
 
+const INVOICE_EXTRACTION_PROMPT = `Bạn là hệ thống trích xuất dữ liệu hóa đơn/chứng từ từ tệp đính kèm.
+Chỉ trả về JSON đúng theo schema, không thêm giải thích.
+
+Quy tắc bắt buộc:
+1. Chỉ trích xuất thông tin có trong tài liệu; tuyệt đối không bịa. Nếu không thấy hoặc không đọc rõ thì trả null cho vendorName, invoiceNumber, issuedDate.
+2. issuedDate theo định dạng YYYY-MM-DD; nếu không rõ ngày thì trả null.
+3. currency là mã ISO 4217 gồm 3 ký tự viết hoa (ví dụ VND, USD); mặc định VND nếu không thấy.
+4. totalCents, unitPriceCents, amountCents là số nguyên không âm, không dấu phân cách. Với VND: ghi số tiền đồng nguyên (ví dụ 620.000 ₫ → 620000), KHÔNG nhân 100. Với ngoại tệ khác: dùng đơn vị nhỏ nhất (cents).
+5. lineItems liệt kê từng dòng hàng với description, quantity (> 0), unitPriceCents, amountCents; nếu tài liệu không có dòng hàng chi tiết thì trả [].
+6. confidence là số từ 0 đến 1 phản ánh độ chắc chắn của việc đọc tài liệu (thấp nếu ảnh mờ hoặc không đọc rõ).
+7. Không tự cộng/sửa số tiền; nếu tổng tiền trên tài liệu lệch tổng dòng hàng thì giữ đúng số trên tài liệu để rule engine cảnh báo.`;
+
+const GEMINI_INVOICE_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    vendorName: {
+      type: Type.STRING,
+      nullable: true,
+      description: "Tên người bán/công ty phát hành hóa đơn, hoặc null nếu không đọc được.",
+    },
+    invoiceNumber: {
+      type: Type.STRING,
+      nullable: true,
+      description: "Số hóa đơn, hoặc null nếu không có.",
+    },
+    issuedDate: {
+      type: Type.STRING,
+      nullable: true,
+      format: "date",
+      description: "Ngày phát hành theo định dạng YYYY-MM-DD, hoặc null nếu không có.",
+    },
+    currency: {
+      type: Type.STRING,
+      description: "Mã tiền tệ ISO 4217 3 ký tự viết hoa, ví dụ VND.",
+    },
+    totalCents: {
+      type: Type.INTEGER,
+      minimum: 0,
+      description: "Tổng tiền trên hóa đơn, số nguyên không âm (VND: đơn vị đồng).",
+    },
+    confidence: {
+      type: Type.NUMBER,
+      minimum: 0,
+      maximum: 1,
+      description: "Độ tin cậy trích xuất từ 0 đến 1.",
+    },
+    lineItems: {
+      type: Type.ARRAY,
+      description: "Danh sách dòng hàng chi tiết; rỗng nếu tài liệu không có.",
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          description: { type: Type.STRING, description: "Tên/mô tả hàng hóa dịch vụ." },
+          quantity: { type: Type.NUMBER, description: "Số lượng, lớn hơn 0." },
+          unitPriceCents: {
+            type: Type.INTEGER,
+            minimum: 0,
+            description: "Đơn giá, số nguyên không âm (VND: đơn vị đồng).",
+          },
+          amountCents: {
+            type: Type.INTEGER,
+            minimum: 0,
+            description: "Thành tiền, số nguyên không âm (VND: đơn vị đồng).",
+          },
+        },
+        required: ["description", "quantity", "unitPriceCents", "amountCents"],
+        propertyOrdering: ["description", "quantity", "unitPriceCents", "amountCents"],
+      },
+    },
+  },
+  required: [
+    "vendorName",
+    "invoiceNumber",
+    "issuedDate",
+    "currency",
+    "totalCents",
+    "confidence",
+    "lineItems",
+  ],
+  propertyOrdering: [
+    "vendorName",
+    "invoiceNumber",
+    "issuedDate",
+    "currency",
+    "totalCents",
+    "confidence",
+    "lineItems",
+  ],
+};
+
 export function isMockAiEnabled() {
   return process.env.MOCK_AI === "true";
+}
+
+export function isGeminiConfigured() {
+  return Boolean(process.env.GEMINI_API_KEY?.trim());
+}
+
+export function getGeminiModel() {
+  return process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
 }
 
 // Chọn mẫu ổn định theo storageKey để upload lại cùng file cho cùng kết quả mock.
@@ -57,15 +166,95 @@ function pickMockSample(seed: string) {
   return MOCK_SAMPLES[hash % MOCK_SAMPLES.length];
 }
 
-// Tầng trích xuất duy nhất: API chỉ gọi hàm này, không tự gọi AI.
-// Khi MOCK_AI=true trả dữ liệu giả lập; nhà cung cấp AI thật sẽ được nối ở bước sau.
-export async function extractInvoice(input: ExtractInvoiceInput): Promise<InvoiceExtraction> {
-  if (!isMockAiEnabled()) {
-    throw new Error("MOCK_AI đang tắt và chưa cấu hình nhà cung cấp AI thật.");
+// Chuyển lỗi kỹ thuật của Gemini thành thông báo ngắn, dễ hiểu để lưu/ hiển thị trên UI.
+export function toFriendlyGeminiError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error ?? "Lỗi không xác định");
+
+  if (message.includes("free tier is not available")) {
+    return "Gemini API từ chối: project của API key chưa bật billing nên không dùng được free tier. Hãy bật billing cho project hoặc dùng API key ở project khác.";
+  }
+  if (message.includes("API_KEY_INVALID") || message.includes("API key not valid")) {
+    return "GEMINI_API_KEY không hợp lệ.";
+  }
+  if (message.includes("RESOURCE_EXHAUSTED") || message.includes("429")) {
+    return "Gemini API đã hết hạn mức (quota). Thử lại sau ít phút.";
+  }
+  if (message.includes("PERMISSION_DENIED") || message.includes("403")) {
+    return "Gemini API từ chối quyền truy cập. Kiểm tra billing và quyền của API key.";
+  }
+  if (message.includes("timeout") || message.includes("ETIMEDOUT") || message.includes("aborted")) {
+    return "Gọi Gemini API quá thời gian chờ.";
   }
 
-  const raw = pickMockSample(input.storageKey);
+  return message.length > 500 ? `${message.slice(0, 500)}…` : message;
+}
+
+async function extractWithGemini(input: ExtractInvoiceInput): Promise<InvoiceExtraction> {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error("Chưa cấu hình GEMINI_API_KEY.");
+  }
+  if (!input.loadFile) {
+    throw new Error("Thiếu hàm đọc file để gửi cho Gemini.");
+  }
+
+  const file = await input.loadFile(input.storageKey);
+  const mimeType = file.mimeType || input.mimeType || "application/octet-stream";
+  const base64Data = Buffer.from(file.bytes).toString("base64");
+
+  const ai = new GoogleGenAI({
+    apiKey,
+    // Không log key; timeout để route không treo vô hạn khi Gemini chậm.
+    httpOptions: { timeout: 60_000 },
+  });
+
+  let response;
+  try {
+    response = await ai.models.generateContent({
+      model: getGeminiModel(),
+      contents: [
+        { inlineData: { mimeType, data: base64Data } },
+        { text: INVOICE_EXTRACTION_PROMPT },
+      ],
+      config: {
+        temperature: 0,
+        responseMimeType: "application/json",
+        responseSchema: GEMINI_INVOICE_SCHEMA,
+      },
+    });
+  } catch (error) {
+    throw new Error(toFriendlyGeminiError(error), { cause: error });
+  }
+
+  const text = response.text?.trim();
+  if (!text) {
+    throw new Error("Gemini không trả về nội dung trích xuất.");
+  }
+
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new Error("Gemini trả về JSON không hợp lệ.");
+  }
 
   // Mọi dữ liệu trích xuất phải qua schema chung trước khi được lưu hoặc hiển thị.
   return invoiceExtractionSchema.parse(raw);
+}
+
+// Tầng trích xuất duy nhất: API chỉ gọi hàm này, không tự gọi AI.
+// MOCK_AI=true → dữ liệu giả lập; ngược lại dùng Gemini khi có GEMINI_API_KEY.
+export async function extractInvoice(input: ExtractInvoiceInput): Promise<InvoiceExtraction> {
+  if (isMockAiEnabled()) {
+    const raw = pickMockSample(input.storageKey);
+    return invoiceExtractionSchema.parse(raw);
+  }
+
+  if (isGeminiConfigured()) {
+    return extractWithGemini(input);
+  }
+
+  throw new Error(
+    "Chưa cấu hình nhà cung cấp AI: đặt GEMINI_API_KEY hoặc bật MOCK_AI=true.",
+  );
 }

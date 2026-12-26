@@ -1,5 +1,35 @@
 # Changelog
 
+## 2026-12-26 — Tích hợp Gemini AI Vision thay mock (khi tắt MOCK_AI)
+
+### Added
+
+- Cài `@google/genai` (SDK chính thức của Gemini).
+- `src/lib/extractor.ts`: nhánh Gemini đọc file qua callback `loadFile`, gửi `inlineData` (base64 + MIME type) + prompt tiếng Việt + `responseSchema` cố định (`temperature = 0`, timeout 60 giây), parse JSON và validate lại bằng Zod `invoiceExtractionSchema`.
+- Biến môi trường `GEMINI_API_KEY` (server-only, trong `.env.local`) và `GEMINI_MODEL` (tuỳ chọn, mặc định `gemini-3.8-flash`); `isGeminiConfigured()`, `getGeminiModel()`.
+- `src/lib/storage.ts`: `downloadDocument(key)` đọc bytes từ bucket private ở server để gửi AI.
+- `toFriendlyGeminiError()`: map lỗi billing/free tier, key sai, quota, permission, timeout thành thông báo tiếng Việt ngắn gọn.
+- UI `/documents/[id]`: badge “Gemini AI — đọc từ file” khi dùng Gemini; hiển thị `Extraction.errorMessage` khi lần trích xuất gần nhất thất bại; nút “Chạy trích xuất / Trích xuất lại” bỏ chữ “(mock)”; `ExtractButton` hiển thị thêm `detail` lỗi từ API.
+- `.env.example`: mẫu biến môi trường (không chứa secret).
+
+### Changed
+
+- `POST /api/documents/[id]/extract`: đọc thêm `mimeType`, truyền `loadFile: downloadDocument`; HTTP 500 trả thêm `detail`.
+- `.env` và `.env.local`: đặt `MOCK_AI="false"`; thêm `GEMINI_MODEL="gemini-3.8-flash"` vào `.env.local`.
+- `vitest.config.mts`: stub `server-only` cho môi trường test; thêm test Gemini trong `src/lib/extractor.test.ts` (mock SDK), tổng 26 unit test.
+- Cập nhật `README.md`, `ARCHITECTURE.md`, `PROJECT_STATUS.md` và thêm ADR-010 trong `DECISIONS.md`.
+
+### Verified
+
+- `npm test`: 26 unit test pass, 6 integration test skipped.
+- `RUN_DB_TESTS=1 npm test`: 32 test pass.
+- `npm run lint`, `npm run build`: pass.
+- Gọi thử Gemini API thật với key hiện tại: `models.list` thành công nhưng `generateContent` trả **403 PERMISSION_DENIED — free tier is not available for this project** (project chưa bật billing). UI/API đã hiển thị đúng thông báo gợi ý bật billing hoặc dùng key khác; temp document test đã được xoá.
+
+### Pending
+
+- Bật billing cho project của API key hoặc dùng API key khác có quyền dùng Gemini để verify trích xuất thật trên hóa đơn.
+
 ## 2026-12-26 — Test tự động (Vitest): unit và integration API/DB
 
 ### Added
