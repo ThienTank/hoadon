@@ -40,7 +40,7 @@ RUN_DB_TESTS=1 npm test  # Chạy thêm integration test API/DB (PowerShell: $en
 npm run build         # Kiểm tra production build
 npm run db:generate   # Generate Prisma Client
 npm run db:migrate    # Tạo và chạy migration
-npm run db:seed       # Tạo dữ liệu seed tối thiểu
+npm run db:seed       # Tạo workspace + 10 hóa đơn mẫu đủ trạng thái (idempotent)
 ```
 
 ## Trích xuất AI (Gemini)
@@ -60,6 +60,17 @@ Project hiện được liên kết trong `.neon` với branch `production`. Sec
 - `DATABASE_URL`: pooled connection cho ứng dụng.
 - `DATABASE_URL_UNPOOLED`: direct connection cho Prisma migration.
 - `neon.ts`: cấu hình các dịch vụ Neon, hiện có bucket `uploads` private.
+
+## Thống kê, Export CSV và Seed data
+
+- Trang `/documents` có 4 thẻ thống kê vận hành:
+  - **Tổng chứng từ** (kèm số đã duyệt / từ chối / thất bại).
+  - **Cần duyệt tay** = số document `needs_review` và tỷ lệ trên tổng số chứng từ.
+  - **Tỷ lệ trường bị sửa** = số hóa đơn đã duyệt có ít nhất một trường khác bản AI (`AuditLog` action `approved` có `changedFields` khác rỗng) / tổng số audit log đã duyệt.
+  - **Trường bị sửa nhiều nhất** (ví dụ `Tổng tiền`, `Nhà cung cấp`…).
+- Nút **“Xuất CSV hóa đơn đã duyệt (N)”** gọi `GET /api/documents/export`, trả file `invoices-YYYY-MM-DD.csv` (UTF-8 BOM, CRLF, chống CSV formula injection) gồm: tên file, nhà cung cấp, số hóa đơn, ngày phát hành, tiền tệ, tổng tiền, số dòng hàng, ngày duyệt, trường người dùng sửa.
+- `npm run db:seed` tạo **10 hóa đơn mẫu** đủ 6 trạng thái (3 `approved` — 2 có chỉnh sửa so với AI, 3 `needs_review` — đủ các cờ cảnh báo, 1 `rejected`, 1 `failed`, 1 `queued`, 1 `processing`) kèm `Extraction`, `Invoice`, `AuditLog`. Script idempotent: chỉ xoá/tạo lại các document có `fileHash` bắt đầu bằng `seed-`; document thật không bị ảnh hưởng.
+- Lưu ý: document seed không có file thật trong bucket nên khung xem trước file trên `/documents/[id]` sẽ báo lỗi; form dữ liệu, cảnh báo, audit log, thống kê và export CSV vẫn hoạt động đầy đủ.
 
 ## Quy trình làm việc
 

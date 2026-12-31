@@ -4,9 +4,9 @@
 
 ## Cập nhật gần nhất
 
-- **Ngày:** 2026-12-26
-- **Mốc:** Gemini AI Vision chạy thật thành công trên hóa đơn mẫu; đổi model mặc định sang `gemini-3.1-flash-lite` + tự fallback khi model quá tải (503).
-- **Trạng thái:** MVP hoàn tất luồng upload → Gemini extract → rule engine → review → approve/reject + audit log. Build, lint, 28 unit test và 6 integration test (chạy có gate) pass; document `cmy2oerea0001vej8gblorioc` đã có bản trích xuất thật (attempt 11, `needs_review`).
+- **Ngày:** 2026-12-31
+- **Mốc:** Hoàn thành Bước 3.1 + 3.3a: thống kê vận hành trên `/documents`, nút **Xuất CSV hóa đơn đã duyệt**, seed **10 hóa đơn mẫu** đủ 6 trạng thái.
+- **Trạng thái:** MVP hoàn tất luồng upload → Gemini extract → rule engine → review → approve/reject + audit log, có thống kê + export CSV + seed data. Build, lint, 40 unit test và 7 integration test (chạy có gate) pass.
 
 ## Mục tiêu hiện tại
 
@@ -89,9 +89,19 @@ Xây dựng MVP xử lý hóa đơn có upload, trích xuất dữ liệu, kiể
 - [x] `vitest.config.mts`: alias `@` → `src/`, stub `server-only` khi chạy test, nạp `.env`/`.env.local` vào `process.env` cho test cần DB.
 - [x] `src/tests/api-integration.test.ts`: gọi trực tiếp route handler `extract`/`approve`/`reject` + DB thật; bao phủ 404/400, extract → approve (Invoice + AuditLog diff + 409 khi chốt lại), extract → reject (không Invoice + AuditLog + 409), 409 trên document `queued`, race approve/reject đồng thời (một request 201, một 409). Mặc định skip; bật bằng `RUN_DB_TESTS=1 npm test`; tự xoá document test sau khi chạy.
 
+### Thống kê, Export CSV và Seed data (Bước 3.1 + 3.3a)
+
+- [x] `src/lib/stats.ts`: hàm thuần `computeWorkspaceStats()` tính tổng chứng từ, số lượng theo 6 trạng thái, tỷ lệ cần duyệt tay (`needs_review / tổng`), tỷ lệ trường bị người duyệt sửa (`editedApprovedCount / auditedApprovedCount` từ `AuditLog` action `approved`), số lần từng trường bị sửa, trường bị sửa nhiều nhất; `extractChangedFields()` chịu được `diffJson` thiếu/hỏng.
+- [x] `src/components/document-stats.tsx`: 4 thẻ thống kê trên `/documents` (Tổng chứng từ, Cần duyệt tay, Tỷ lệ trường bị sửa, Trường bị sửa nhiều nhất).
+- [x] `src/lib/csv.ts`: `escapeCsvCell()`, `buildApprovedInvoicesCsv()` — RFC 4180, UTF-8 BOM, CRLF, chặn CSV formula injection (ô bắt đầu bằng `=`, `+`, `-`, `@`, tab, CR được thêm `'`).
+- [x] `GET /api/documents/export`: xuất CSV các `Invoice` đã duyệt kèm tên file, nhà cung cấp, số hóa đơn, ngày phát hành, tiền tệ, tổng tiền, số dòng hàng, ngày duyệt, trường người dùng sửa; `Content-Disposition: attachment; filename="invoices-YYYY-MM-DD.csv"`, `X-Total-Count`, `Cache-Control: no-store`.
+- [x] Nút **“Xuất CSV hóa đơn đã duyệt (N)”** trên `/documents` (disabled khi chưa có hóa đơn nào được duyệt).
+- [x] `prisma/seed.ts`: seed **10 hóa đơn mẫu** đủ 6 trạng thái (3 `approved` — 2 có chỉnh sửa so với AI; 3 `needs_review` — đủ cờ `LINE_ITEMS_MISMATCH`, `LOW_CONFIDENCE`, `MISSING_DATE`; 1 `rejected`; 1 `failed`; 1 `queued`; 1 `processing`) kèm `Extraction`, `Invoice`, `AuditLog`; idempotent theo tiền tố `fileHash = seed-*`, chạy trong một transaction, không đụng document thật.
+- [x] Unit test mới: `src/lib/stats.test.ts`, `src/lib/csv.test.ts` (12 test); integration test export CSV trong `src/tests/api-integration.test.ts`.
+
 ## Đang làm
 
-- MVP đã đủ luồng end-to-end và đã verify trích xuất Gemini thật trên document mẫu. Các cải tiến tiếp theo (không bắt buộc cho MVP): CI, integration test trên Neon branch riêng, auth để gán `AuditLog.userId`, lưu nháp chỉnh sửa của form review.
+- MVP đã đủ luồng end-to-end, đã verify trích xuất Gemini thật trên document mẫu và đã có thống kê + export CSV + seed data. Các cải tiến tiếp theo (không bắt buộc cho MVP): deploy Vercel / video demo (Bước 3.3b), CI GitHub Actions, integration test trên Neon branch riêng, auth để gán `AuditLog.userId`, lưu nháp chỉnh sửa của form review.
 
 ## Vấn đề và lưu ý
 
@@ -105,6 +115,9 @@ Xây dựng MVP xử lý hóa đơn có upload, trích xuất dữ liệu, kiể
 - Form review lưu chỉnh sửa vào DB khi bấm Duyệt; reload trang trước khi duyệt sẽ mất chỉnh sửa.
 - `AuditLog.userId` hiện là `null` vì chưa có đăng nhập.
 - Dữ liệu hóa đơn thật gửi lên Gemini cần cân nhắc chính sách dữ liệu của gói đang dùng.
+- Document seed (`fileHash` bắt đầu bằng `seed-`) không có file thật trong bucket nên khung xem trước file trên `/documents/[id]` báo lỗi; form dữ liệu, cảnh báo, audit log, thống kê và export CSV vẫn hoạt động.
+- Thống kê `/documents` query toàn bộ status + audit log approved của workspace mỗi lần mở trang (chấp nhận được ở quy mô MVP; dữ liệu lớn nên chuyển sang aggregate/cache).
+- Export CSV hiện xuất toàn bộ hóa đơn đã duyệt, chưa lọc theo khoảng ngày.
 
 ## Bước tiếp theo được đề xuất
 
@@ -119,17 +132,26 @@ Xây dựng MVP xử lý hóa đơn có upload, trích xuất dữ liệu, kiể
 9. [x] Viết integration test API/DB (extract, approve, reject) — gated bằng `RUN_DB_TESTS=1`.
 10. [x] Xử lý billing/quyền cho Gemini API key để chạy extract thật thành công (dùng key đã có quyền; thêm fallback model khi quá tải).
 11. [x] Chạy lại trích xuất thật trên hóa đơn mẫu để verify kết quả khớp file (document `cmy2oerea0001vej8gblorioc`, attempt 11).
+12. [x] Thêm thẻ thống kê vận hành + Export CSV hóa đơn đã duyệt (Bước 3.1).
+13. [x] Seed 10 hóa đơn mẫu đủ trạng thái (Bước 3.3a).
+14. [ ] Deploy Vercel hoặc quay video demo 60–90s + hoàn thiện README cho CV (Bước 3.3b).
+15. [ ] Thêm CI GitHub Actions (lint + unit test + build; integration test trên Neon branch riêng).
 
 ## Kiểm tra gần nhất
 
-- `npm test` — pass: 4 test files, 28 tests (1 file integration skipped, 6 tests skipped), Vitest 5.1.2.
-- `RUN_DB_TESTS=1 npm test` — pass: 5 test files, 34 tests.
+- `npm test` — pass: 6 test files, 40 unit test (1 file integration skipped, 7 test skipped), Vitest 5.1.2.
+- `RUN_DB_TESTS=1 npm test` — pass: 7 test files, 47 test.
 - `npm run lint` — pass.
-- `npm run build` — pass.
+- `npm run build` — pass; route mới `/api/documents/export`.
+- `npm run db:seed` chạy 2 lần liên tiếp: lần đầu tạo 10 document (3 approved, 3 needs_review, 1 rejected, 1 failed, 1 queued, 1 processing), lần sau xoá 10 seed cũ và tạo lại 10; document thật giữ nguyên.
+- `GET /documents` — HTTP 200, có 4 thẻ thống kê và nút “Xuất CSV hóa đơn đã duyệt (N)”.
+- `GET /api/documents/export` — HTTP 200, `Content-Type: text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="invoices-2026-12-31.csv"`, UTF-8 BOM `EF BB BF`, `X-Total-Count: 4` (3 hóa đơn seed đã duyệt + 1 hóa đơn thật đã duyệt); dòng seed-002 có `vendorName; totalCents; lineItems`, dòng seed-003 có `issuedDate`.
+- `/documents/[id]` của document seed `seed-005` (lệch tổng tiền) — HTTP 200, hiển thị cảnh báo `LINE_ITEMS_MISMATCH`.
+- DB hiện có 11 document: 10 seed + document thật `cmy2oerea0001vej8gblorioc` (trạng thái `approved`).
 - Probe Gemini thật với key trong `.env.local`: `gemini-3.8-flash` timeout >30s; `gemini-flash-latest` 503; `gemini-2.5-flash`/`2.5-flash-lite` 404; `gemini-3.1-flash-lite` 200 ~0.8s; `gemini-flash-lite-latest` 200 ~1.2s.
 - `POST /api/documents/cmy2oerea0001vej8gblorioc/extract`: HTTP 201 sau ~4s, `attempt = 11`, `status = needs_review`, `flags = []`; dữ liệu trích từ đúng file: `invoiceNumber = "83"`, `issuedDate = "2010-07-22"`, `totalCents = 1532000`, `lineItems` = Bia 333 (20.000) + Áo sơ mi giặt ủi (12.000) + Tiền phòng (1.500.000), `vendorName = null`, `confidence = 0.95`.
-- Temp document test đã xoá sạch; DB chỉ còn document gốc `cmy2oerea0001vej8gblorioc` (`needs_review`).
-- Route: `/`, `/documents`, `/documents/[id]`, `/api/documents`, `/api/documents/[id]/download`, `/api/documents/[id]/extract`, `/api/documents/[id]/approve`, `/api/documents/[id]/reject`.
+- Temp document test đã xoá sạch; DB còn document thật `cmy2oerea0001vej8gblorioc` (trạng thái `approved`, đã xuất hiện trong CSV export) và 10 document seed (`seed-001`…`seed-010`).
+- Route: `/`, `/documents`, `/documents/[id]`, `/api/documents`, `/api/documents/export`, `/api/documents/[id]/download`, `/api/documents/[id]/extract`, `/api/documents/[id]/approve`, `/api/documents/[id]/reject`.
 - Test tay `POST /api/documents/[id]/extract`: id không tồn tại → 404; document thật → 201 kèm `flags`, `Document.status = needs_review`, `Extraction.normalizedJson` chứa `flags`; chạy lại tăng `attempt`.
 - Test tay `/documents/[id]`: document thật → 200 (hiển thị file gốc, form dữ liệu Gemini thật, badge “Gemini AI — đọc từ file”); id không tồn tại → 404.
 - Test tay `/api/documents/[id]/download?disposition=inline`: URL trả header `Content-Disposition: inline`, còn mặc định là `attachment`.

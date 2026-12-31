@@ -1,5 +1,33 @@
 # Changelog
 
+## 2026-12-31 — Thống kê dashboard, Export CSV hóa đơn đã duyệt và seed 10 hóa đơn mẫu
+
+### Added
+
+- `src/lib/stats.ts`: hàm thuần `computeWorkspaceStats()` tính tổng chứng từ, số lượng theo từng trạng thái, tỷ lệ cần duyệt tay (`needs_review / tổng`), tỷ lệ trường bị người duyệt sửa (`editedApprovedCount / auditedApprovedCount` từ `AuditLog` action `approved`), số lần từng trường bị sửa và trường bị sửa nhiều nhất; `extractChangedFields()` chịu được `diffJson` thiếu/hỏng.
+- `src/lib/csv.ts`: `escapeCsvCell()`, `buildApprovedInvoicesCsv()` xuất CSV đúng RFC 4180 (bọc ngoặc kép, nhân đôi `"`, CRLF), thêm UTF-8 BOM để mở đúng tiếng Việt trong Excel, chặn CSV formula injection (ô bắt đầu bằng `=`, `+`, `-`, `@`, tab, CR được thêm `'`).
+- `GET /api/documents/export`: xuất CSV các `Invoice` đã duyệt trong workspace kèm tên file, nhà cung cấp, số hóa đơn, ngày phát hành, tiền tệ, tổng tiền, số dòng hàng, ngày duyệt và danh sách trường người dùng sửa; header `Content-Disposition: attachment; filename="invoices-YYYY-MM-DD.csv"`, `X-Total-Count`, `Cache-Control: no-store`.
+- `src/components/document-stats.tsx`: 4 thẻ thống kê trên `/documents` (Tổng chứng từ, Cần duyệt tay, Tỷ lệ trường bị sửa, Trường bị sửa nhiều nhất).
+- Nút **“Xuất CSV hóa đơn đã duyệt (N)”** trên `/documents` (disabled khi chưa có hóa đơn nào được duyệt).
+- `prisma/seed.ts`: seed **10 hóa đơn mẫu** đủ 6 trạng thái (3 `approved` — 2 có chỉnh sửa so với AI, 3 `needs_review` — đủ các cờ `LINE_ITEMS_MISMATCH`, `LOW_CONFIDENCE`, `MISSING_DATE`, 1 `rejected`, 1 `failed`, 1 `queued`, 1 `processing`), tạo kèm `Extraction`, `Invoice`, `AuditLog`. Idempotent: chỉ xoá/tạo lại document có `fileHash` bắt đầu bằng `seed-`, chạy trong một transaction, không đụng document thật.
+- `src/lib/stats.test.ts`, `src/lib/csv.test.ts`: 12 unit test mới.
+- `src/tests/api-integration.test.ts`: thêm test export CSV (gated `RUN_DB_TESTS=1`).
+
+### Changed
+
+- Trang `/documents` query thêm cột `status` của document và `diffJson` của `AuditLog` approved để tính thống kê.
+- `README.md`, `ARCHITECTURE.md`, `PROJECT_STATUS.md`, thêm ADR-012 trong `DECISIONS.md`.
+
+### Verified
+
+- `npm test`: 6 test files, **40 unit test** pass (integration skipped).
+- `RUN_DB_TESTS=1 npm test`: 7 test files, **47 test** pass.
+- `npm run lint`, `npm run build` pass; build có route mới `/api/documents/export`.
+- `npm run db:seed` chạy 2 lần liên tiếp: lần đầu tạo 10 document, lần sau xoá 10 seed cũ và tạo lại 10 (idempotent), không đụng document thật.
+- `GET /documents`: HTTP 200, hiển thị đủ 4 thẻ thống kê + nút xuất CSV.
+- `GET /api/documents/export`: HTTP 200, `Content-Type: text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="invoices-2026-12-31.csv"`, UTF-8 BOM `EF BB BF`, `X-Total-Count: 4` (3 hóa đơn seed đã duyệt + 1 hóa đơn thật đã duyệt), dòng seed-002 có `vendorName; totalCents; lineItems`, dòng seed-003 có `issuedDate`.
+- Trang `/documents/[id]` của document seed `seed-005` (lệch tổng tiền): HTTP 200, hiển thị cảnh báo `LINE_ITEMS_MISMATCH`. Lưu ý: document seed không có file thật trong bucket nên khung xem trước file báo lỗi; form dữ liệu/audit/thống kê vẫn hoạt động.
+
 ## 2026-12-26 — Xử lý Gemini quá tải (503): đổi model mặc định và tự fallback
 
 ### Fixed

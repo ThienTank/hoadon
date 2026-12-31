@@ -28,9 +28,12 @@ src/lib/storage.ts        # Neon Object Storage client, server-only
 src/lib/invoice-schema.ts # Schema và business rules
 src/lib/invoice-diff.ts   # So sánh bản AI gốc với bản người dùng sửa
 src/lib/extractor.ts      # Mock AI + Gemini AI Vision extraction
+src/lib/stats.ts          # Hàm thuần tính thống kê vận hành từ status + AuditLog
+src/lib/csv.ts            # Sinh CSV hóa đơn đã duyệt (escape + chống formula injection)
 src/lib/file-hash.ts      # SHA-256 utility
 src/tests/                # Integration test API/DB (cần RUN_DB_TESTS=1)
 prisma/schema.prisma      # Database schema
+prisma/seed.ts            # Seed workspace + 10 hóa đơn mẫu (idempotent theo tiền tố seed-)
 neon.ts                   # Neon infrastructure configuration
 vitest.config.mts         # Cấu hình Vitest (alias @, nạp env cho test)
 ```
@@ -38,7 +41,7 @@ vitest.config.mts         # Cấu hình Vitest (alias @, nạp env cho test)
 ## Kiểm thử
 
 - Unit test đặt cạnh module (`src/lib/*.test.ts`), chạy mặc định bằng `npm test` — không cần DB hay mạng.
-- Integration test ở `src/tests/api-integration.test.ts`: import trực tiếp route handler `POST` (`extract` / `approve` / `reject`), thao tác DB thật bằng Prisma và tự xoá document test (cascade) ở `afterAll`.
+- Integration test ở `src/tests/api-integration.test.ts`: import trực tiếp route handler `POST` (`extract` / `approve` / `reject`) và `GET /api/documents/export`, thao tác DB thật bằng Prisma và tự xoá document test (cascade) ở `afterAll`.
 - Integration test bị skip mặc định vì môi trường hiện tại trỏ vào branch `production` của Neon; bật có chủ đích bằng `RUN_DB_TESTS=1 npm test` (PowerShell: `$env:RUN_DB_TESTS='1'; npm test; Remove-Item Env:RUN_DB_TESTS`).
 - Chưa đưa `npm test` vào CI; khi có Neon branch riêng cho test/CI mới nên bỏ cơ chế skip.
 
@@ -56,9 +59,18 @@ vitest.config.mts         # Cấu hình Vitest (alias @, nạp env cho test)
 ## Luồng xem danh sách
 
 1. Trang `/documents` là Server Component.
-2. Server query Neon trực tiếp bằng Prisma.
-3. Browser chỉ nhận các field cần hiển thị.
-4. `GET /api/documents?status=queued` cung cấp dữ liệu cho UI client sau này.
+2. Server query Neon trực tiếp bằng Prisma theo 3 truy vấn song song: danh sách document, cột `status` toàn workspace (tính thống kê), `diffJson` của các `AuditLog` action `approved` (tính tỷ lệ trường bị sửa).
+3. `computeWorkspaceStats()` (`src/lib/stats.ts`) là hàm thuần, tính thống kê từ dữ liệu trên; `DocumentStats` hiển thị 4 thẻ (Tổng chứng từ, Cần duyệt tay, Tỷ lệ trường bị sửa, Trường bị sửa nhiều nhất).
+4. Browser chỉ nhận các field cần hiển thị.
+5. Nút **Xuất CSV hóa đơn đã duyệt (N)** là link tải trực tiếp tới `GET /api/documents/export`.
+6. `GET /api/documents?status=queued` cung cấp dữ liệu cho UI client sau này.
+
+## Luồng export CSV
+
+1. `GET /api/documents/export` query các `Invoice` trong workspace (`document.workspaceId`), kèm `document.fileName` và `AuditLog` action `approved` mới nhất của từng document.
+2. `buildApprovedInvoicesCsv()` (`src/lib/csv.ts`) dựng CSV: header tiếng Việt, escape theo RFC 4180, chặn formula injection (ô bắt đầu bằng `=`, `+`, `-`, `@`, tab, CR được thêm `'`), dòng kết thúc CRLF.
+3. Route trả `text/csv; charset=utf-8` kèm UTF-8 BOM để Excel đọc đúng tiếng Việt, `Content-Disposition: attachment; filename="invoices-YYYY-MM-DD.csv"`, `X-Total-Count` và `Cache-Control: no-store`.
+4. Dữ liệu lấy từ bảng `Invoice` (bản người dùng đã duyệt), không lấy từ `Extraction.rawJson`; cột “Trường người dùng sửa” lấy `changedFields` trong `AuditLog.diffJson`.
 
 ## Luồng download
 

@@ -9,6 +9,7 @@ const runDbTests = process.env.RUN_DB_TESTS === "1";
 type ExtractPost = typeof import("@/app/api/documents/[id]/extract/route").POST;
 type ApprovePost = typeof import("@/app/api/documents/[id]/approve/route").POST;
 type RejectPost = typeof import("@/app/api/documents/[id]/reject/route").POST;
+type ExportGet = typeof import("@/app/api/documents/export/route").GET;
 
 type DbClient = (typeof import("@/lib/db"))["db"];
 
@@ -16,6 +17,7 @@ let db: DbClient;
 let extractPost: ExtractPost;
 let approvePost: ApprovePost;
 let rejectPost: RejectPost;
+let exportGet: ExportGet;
 const createdIds: string[] = [];
 let sourceStorageKey = "";
 let sourceMimeType = "image/png";
@@ -66,6 +68,7 @@ describe.skipIf(!runDbTests)("API integration (DB thật)", () => {
     ({ POST: extractPost } = await import("@/app/api/documents/[id]/extract/route"));
     ({ POST: approvePost } = await import("@/app/api/documents/[id]/approve/route"));
     ({ POST: rejectPost } = await import("@/app/api/documents/[id]/reject/route"));
+    ({ GET: exportGet } = await import("@/app/api/documents/export/route"));
 
     const source = await db.document.findFirst({
       where: { workspaceId: "mvp-workspace", storageKey: { not: "" } },
@@ -255,5 +258,36 @@ describe.skipIf(!runDbTests)("API integration (DB thật)", () => {
       expect(logs[0]?.action).toBe("rejected");
       expect(await db.invoice.findUnique({ where: { documentId: id } })).toBeNull();
     }
+  });
+
+  it("export CSV trả hóa đơn đã duyệt kèm trường người dùng sửa", async () => {
+    const id = await createTestDocument("export");
+
+    const extractRes = await extractPost(
+      new Request(`http://localhost/api/documents/${id}/extract`, { method: "POST" }),
+      params(id),
+    );
+    expect(extractRes.status).toBe(201);
+
+    const editedVendor = `Nhà cung cấp CSV, Đã Sửa ${id}`;
+    const edited: InvoiceExtraction = { ...VALID_EXTRACTION, vendorName: editedVendor };
+    const approveRes = await approvePost(jsonRequest({ extraction: edited }), params(id));
+    expect(approveRes.status).toBe(201);
+    const approved = (await approveRes.json()) as { changedFields: string[] };
+    expect(approved.changedFields).toContain("vendorName");
+
+    const exportRes = await exportGet();
+    expect(exportRes.status).toBe(200);
+    expect(exportRes.headers.get("Content-Type")).toBe("text/csv; charset=utf-8");
+    expect(exportRes.headers.get("Content-Disposition")).toMatch(
+      /^attachment; filename="invoices-\d{4}-\d{2}-\d{2}\.csv"$/,
+    );
+    expect(Number(exportRes.headers.get("X-Total-Count"))).toBeGreaterThanOrEqual(1);
+
+    const csv = await exportRes.text();
+    expect(csv).toContain("Tên file,Nhà cung cấp,Số hóa đơn,Ngày phát hành");
+    expect(csv).toContain("test-integration-export.png");
+    expect(csv).toContain(`"${editedVendor}"`);
+    expect(csv).toContain("vendorName");
   });
 });
